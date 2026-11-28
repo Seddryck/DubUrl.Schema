@@ -27,22 +27,34 @@ public class SqlServerCommentRendererTests
             description: "Customer's record");
         var renderer = new SchemaScriptRenderer(dialect);
         var sql = renderer.Render(new Schema([table], []));
+        var batches = sql.Split("EXEC sys.sp_executesql");
+        Assert.That(batches, Has.Length.EqualTo(3));
 
         Assert.Multiple(() =>
         {
             Assert.That(renderer.SupportsComments, Is.True);
             Assert.That(sql, Does.Not.Contain("COMMENT ON"));
-            Assert.That(sql.IndexOf("EXEC sys.sp_executesql", StringComparison.Ordinal),
-                Is.GreaterThan(sql.IndexOf("CREATE TABLE", StringComparison.Ordinal)));
-            Assert.That(sql.Split("EXEC sys.sp_executesql"), Has.Length.EqualTo(3));
-            Assert.That(sql, Does.Contain("EXEC sys.sp_addextendedproperty @name = N''MS_Description''"));
-            Assert.That(sql, Does.Contain("@level0type = N''SCHEMA'', @level0name = @schema"));
-            Assert.That(sql, Does.Contain("@level1type = N''TABLE'', @level1name = @tableName"));
-            Assert.That(sql, Does.Contain("@level2type = N''COLUMN'', @level2name = @columnName"));
-            Assert.That(sql, Does.Contain("@schemaName = N'sales''部', @tableName = N'Order''s.表'"));
-            Assert.That(sql, Does.Contain("@description = N'Customer''s record';"));
-            Assert.That(sql, Does.Contain("@description = N'Owner''s name\r\nPréféré 雪', @columnName = N'Name''s.列';"));
+            Assert.That(batches[0], Does.Contain("CREATE TABLE"));
+            Assert.That(batches[1], Does.Contain("@level0type = N''SCHEMA'', @level0name = @schema"));
+            Assert.That(batches[1], Does.Contain("@level1type = N''TABLE'', @level1name = @tableName"));
+            Assert.That(batches[1], Does.Not.Contain("@level2type"));
+            Assert.That(batches[2], Does.Contain("@level2type = N''COLUMN'', @level2name = @columnName"));
+            Assert.That(batches[1], Does.Contain("@schemaName = N'sales''部', @tableName = N'Order''s.表'"));
+            Assert.That(batches[2], Does.Contain("@schemaName = N'sales''部', @tableName = N'Order''s.表'"));
+            AssertDescriptionBinding(batches[1], "Customer''s record", ";");
+            AssertDescriptionBinding(batches[2], "Owner''s name\nPréféré 雪", ", @columnName = N'Name''s.列';");
         });
+    }
+
+    private static void AssertDescriptionBinding(string batch, string escapedDescription, string suffix)
+    {
+        // Older provider versions inline the property name and bind the value as @description.
+        var parameterizedName = batch.Contains("@name = @propertyName", StringComparison.Ordinal);
+        var name = parameterizedName ? "@propertyName" : "N''MS_Description''";
+        var value = parameterizedName ? "@propertyValue" : "@description";
+        var nameBinding = parameterizedName ? "@propertyName = N'MS_Description', " : string.Empty;
+        Assert.That(batch, Does.Contain($"EXEC sys.sp_addextendedproperty @name = {name}, @value = {value}"));
+        Assert.That(batch.ReplaceLineEndings("\n"), Does.Contain($"{nameBinding}{value} = N'{escapedDescription}'{suffix}"));
     }
 
     [Test]
