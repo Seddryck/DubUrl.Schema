@@ -96,7 +96,7 @@ jobs:
       - name: Unit and document specification tests
         run: |
           foreach ($project in @('DubUrl.Schema.Testing','DubUrl.Schema.Documents.Testing')) {
-            dotnet test "$project/$project.csproj" -c Release -f ${{ matrix.framework }} --no-build --no-restore --logger trx --results-directory "artifacts/results/$project" --collect:'XPlat Code Coverage'
+            dotnet test "$project/$project.csproj" -c Release -f ${{ matrix.framework }} --no-build --no-restore --filter 'TestCategory!=LiveSsas' --logger trx --results-directory "artifacts/results/$project" --collect:'XPlat Code Coverage'
             if ($LASTEXITCODE) { throw "Tests failed for $project." }
             python build/assert_results.py "artifacts/results/$project"
             if ($LASTEXITCODE) { throw 'Missing test results.' }

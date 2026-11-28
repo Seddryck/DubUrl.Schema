@@ -91,6 +91,7 @@ public class AnalyticalMetadataInspectorTests
         source.Verify(value => value.OpenAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Category("LiveSsas")]
     [TestCase("DUBURL_ADOMD_TABULAR_TEST_URL", AnalyticalObjectKind.Table, AnalyticalObjectKind.Column)]
     [TestCase("DUBURL_ADOMD_MULTIDIM_TEST_URL", AnalyticalObjectKind.Hierarchy, AnalyticalObjectKind.Level)]
     public async Task LiveInspectionFindsParentChildObjectsAndMeasures(string variable,
