@@ -42,6 +42,10 @@ public class Column
         init => tags = SchemaTags.Snapshot(value);
     }
 
+    /// <summary>Gets the sensitivity classification, if one is assigned to this column.</summary>
+    /// <value>The assigned classification, or null for an unclassified column.</value>
+    public ColumnSensitivityClassification? SensitivityClassification { get; init; }
+
     public NativeDatabaseType? NativeType { get; }
     public StructuredColumnType? StructuredType { get; }
     public NativeTypeFallback NativeTypeFallback { get; }

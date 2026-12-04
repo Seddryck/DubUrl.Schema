@@ -27,6 +27,8 @@ public class SchemaScriptRenderer
     public bool SupportsComments { get; }
     public bool SupportsTableTags => Dialect.SchemaSqlRenderer is ITableTagSqlRenderer;
     public bool SupportsColumnTags => Dialect.SchemaSqlRenderer is IColumnTagSqlRenderer;
+    public bool SupportsColumnSensitivityClassifications => Dialect.SchemaSqlRenderer is IColumnSensitivityClassificationSqlRenderer renderer
+        && renderer.SupportsColumnSensitivityClassifications(Dialect);
     public bool EngineSupportsComments => (Dialect.Capabilities ?? DialectCapabilities.Default).SupportsComments;
 
     public SchemaScriptRenderer(IDialect dialect, SchemaCreationOptions options = SchemaCreationOptions.None, NativeTypeRegistry? nativeTypes = null)
@@ -87,7 +89,8 @@ public class SchemaScriptRenderer
     private static bool RequiresCommandPlanning(Table table)
         => table.Hierarchy is not null || table.Annotations.Count > 0
             || table.Tags.Count > 0
-            || table.Columns.Values.Any(column => column.Annotations.Count > 0 || column.Tags.Count > 0);
+            || table.Columns.Values.Any(column => column.Annotations.Count > 0 || column.Tags.Count > 0
+                || column.SensitivityClassification is not null);
 
     /// <summary>Renders trusted command boundaries before any database connection is opened.</summary>
     /// <remarks>Text export remains available through Render; this path never parses exported SQL.</remarks>
@@ -181,6 +184,7 @@ public class SchemaScriptRenderer
             var source = schema.Tables[table.Identity.Key];
             AddAnnotationCommands(commands, source);
             AddTagCommands(commands, source);
+            AddSensitivityClassificationCommands(commands, source);
             if (provider is not null)
                 commands.AddRange(provider.PlanTableChecks(Dialect, table.Identity, CreateSchemaRenderer.RenderTableChecks(table, Dialect)));
             foreach (var index in table.ExplicitUniqueIndexes)
@@ -225,6 +229,18 @@ public class SchemaScriptRenderer
         if (Dialect.SchemaSqlRenderer is not IColumnTagSqlRenderer columnRenderer)
             throw new NotSupportedException($"Dialect '{Dialect.GetType().Name}' cannot render column tags for table '{table.Identity}'.");
         commands.AddRange(columnRenderer.PlanColumnTags(Dialect, table.Identity, taggedColumns));
+    }
+
+    private void AddSensitivityClassificationCommands(List<SchemaSqlCommand> commands, Table table)
+    {
+        var classifications = table.Columns.Values.Where(column => column.SensitivityClassification is not null)
+            .ToDictionary(column => column.Name, column => column.SensitivityClassification!, StringComparer.Ordinal);
+        if (classifications.Count == 0)
+            return;
+        if (Dialect.SchemaSqlRenderer is not IColumnSensitivityClassificationSqlRenderer renderer
+            || !renderer.SupportsColumnSensitivityClassifications(Dialect))
+            throw new NotSupportedException($"Dialect '{Dialect.GetType().Name}' cannot render sensitivity classifications for table '{table.Identity}'.");
+        commands.AddRange(renderer.PlanColumnSensitivityClassifications(Dialect, table.Identity, classifications));
     }
 
     private void AddCommentCommands(List<SchemaSqlCommand> commands, IEnumerable<TableViewModel> tables)

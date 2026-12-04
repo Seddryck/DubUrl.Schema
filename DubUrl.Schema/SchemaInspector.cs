@@ -17,6 +17,10 @@ public sealed record SchemaInspectionResult(Schema? Schema, bool IsComplete, boo
     /// <value>Unsupported when the provider does not implement column tag discovery.</value>
     public MetadataCoverage ColumnTagCoverage { get; init; } = MetadataCoverage.Unsupported;
 
+    /// <summary>Gets the coverage of column sensitivity classifications.</summary>
+    /// <value>Unsupported when the provider or server does not expose classifications.</value>
+    public MetadataCoverage ColumnSensitivityClassificationCoverage { get; init; } = MetadataCoverage.Unsupported;
+
     public IReadOnlyList<MetadataView> ViewInventory { get; init; } = [];
     /// <summary>Explicit declarations recovered alongside the physical schema.</summary>
     /// <value>Table identities and their recorded logical hierarchy declarations.</value>
@@ -63,6 +67,7 @@ public sealed class SchemaInspector
         SchemaMetadata metadata;
         IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredColumns = null;
         SchemaTagMetadata? tags = null;
+        SchemaSensitivityClassificationMetadata? classifications = null;
         try
         {
             if (reader is IStructuredColumnMetadataReader structuredReader)
@@ -76,13 +81,18 @@ public sealed class SchemaInspector
             }
             if (reader is ISchemaTagMetadataReader tagReader)
                 tags = await tagReader.ReadTagsAsync(borrowed, readOptions, metadata, cancellationToken).ConfigureAwait(false);
+            if (reader is ISchemaSensitivityClassificationMetadataReader classificationReader)
+            {
+                classifications = await classificationReader.ReadSensitivityClassificationsAsync(borrowed, readOptions, metadata, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (exception is DbException or InvalidOperationException or TimeoutException or NotSupportedException)
         { return Failure("SDI002", MetadataCoverage.Inaccessible, "Database metadata could not be accessed."); }
         cancellationToken.ThrowIfCancellationRequested();
         return Map(metadata, options, cancellationToken, reader as IUniqueConstraintMetadataReader, structuredColumns,
-            reader as IHierarchyMetadataReader, reader as ITemporalColumnMetadataReader, tags);
+            reader as IHierarchyMetadataReader, reader as ITemporalColumnMetadataReader, tags, classifications);
     }
 
     private static DiscoveryOptions IncludeDefaultAnnotations(DiscoveryOptions options, ISchemaMetadataReader reader)
@@ -118,11 +128,12 @@ public sealed class SchemaInspector
     private static SchemaInspectionResult Map(SchemaMetadata metadata, DiscoveryOptions? options,
         CancellationToken cancellationToken, IUniqueConstraintMetadataReader? uniqueMetadata,
         IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredMetadata,
-        IHierarchyMetadataReader? hierarchyMetadata, ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags = null)
+        IHierarchyMetadataReader? hierarchyMetadata, ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags = null,
+        SchemaSensitivityClassificationMetadata? classifications = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         cancellationToken.ThrowIfCancellationRequested();
-        try { return MapCore(metadata, options ?? new(), cancellationToken, uniqueMetadata, structuredMetadata, hierarchyMetadata, temporalMetadata, tags); }
+        try { return MapCore(metadata, options ?? new(), cancellationToken, uniqueMetadata, structuredMetadata, hierarchyMetadata, temporalMetadata, tags, classifications); }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
         { return Failure("SDI007", MetadataCoverage.Unrepresentable, "Metadata could not be mapped into a valid schema."); }
     }
@@ -130,7 +141,8 @@ public sealed class SchemaInspector
     private static SchemaInspectionResult MapCore(SchemaMetadata metadata, DiscoveryOptions options,
         CancellationToken cancellationToken, IUniqueConstraintMetadataReader? uniqueMetadata,
         IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredMetadata,
-        IHierarchyMetadataReader? hierarchyMetadata, ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags)
+        IHierarchyMetadataReader? hierarchyMetadata, ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags,
+        SchemaSensitivityClassificationMetadata? classifications)
     {
         var diagnostics = new List<DiscoveryDiagnostic>();
         var coverage = GetRequestedCoverage(metadata, options, diagnostics);
@@ -146,7 +158,7 @@ public sealed class SchemaInspector
             {
                 var unique = table.UniqueConstraints.OrderBy(key => key.Name, StringComparer.Ordinal)
                     .Select(key => (Key: key, Metadata: uniqueMetadata?.GetUniqueConstraintMetadata(table, key))).ToArray();
-                var mapped = MapTable(table, selected, diagnostics, unique, options, structuredMetadata, temporalMetadata, tags);
+                var mapped = MapTable(table, selected, diagnostics, unique, options, structuredMetadata, temporalMetadata, tags, classifications);
                 if (mapped is null)
                 {
                     ApplyDiagnosticCoverage(coverage, diagnostics);
@@ -164,7 +176,7 @@ public sealed class SchemaInspector
             }
         }
         var views = MapViews(metadata, options, selected, diagnostics);
-        return CompleteResult(metadata, options, diagnostics, coverage, tables, indexes, views, hierarchies, tags);
+        return CompleteResult(metadata, options, diagnostics, coverage, tables, indexes, views, hierarchies, tags, classifications);
     }
 
     private static Dictionary<SchemaFeature, MetadataCoverage> GetRequestedCoverage(SchemaMetadata metadata,
@@ -180,7 +192,8 @@ public sealed class SchemaInspector
     private static SchemaInspectionResult CompleteResult(SchemaMetadata metadata, DiscoveryOptions options,
         List<DiscoveryDiagnostic> diagnostics, Dictionary<SchemaFeature, MetadataCoverage> coverage,
         List<Table> tables, List<Index> indexes, List<View> views, Dictionary<DatabaseObjectName, Hierarchy> hierarchies,
-        SchemaTagMetadata? tags)
+        SchemaTagMetadata? tags,
+        SchemaSensitivityClassificationMetadata? classifications)
     {
         try
         {
@@ -188,11 +201,14 @@ public sealed class SchemaInspector
             ApplyDiagnosticCoverage(coverage, diagnostics);
             var tableTagCoverage = tags?.TableCoverage ?? MetadataCoverage.Unsupported;
             var columnTagCoverage = tags?.ColumnCoverage ?? MetadataCoverage.Unsupported;
-            var complete = diagnostics.Count == 0 && IsTagCoverageComplete(tableTagCoverage) && IsTagCoverageComplete(columnTagCoverage);
+            var classificationCoverage = classifications?.Coverage ?? MetadataCoverage.Unsupported;
+            var complete = diagnostics.Count == 0 && IsOptionalCoverageComplete(tableTagCoverage)
+                && IsOptionalCoverageComplete(columnTagCoverage) && IsOptionalCoverageComplete(classificationCoverage);
             return new(schema, complete, complete || options.AllowPartial, coverage, diagnostics)
             {
                 TableTagCoverage = tableTagCoverage,
                 ColumnTagCoverage = columnTagCoverage,
+                ColumnSensitivityClassificationCoverage = classificationCoverage,
                 ViewInventory = metadata.Views.Where(view => options.Tables.Count == 0 && MatchesScope(options, view.Identity)).ToArray(),
                 Hierarchies = new System.Collections.ObjectModel.ReadOnlyDictionary<DatabaseObjectName, Hierarchy>(hierarchies)
             };
@@ -204,7 +220,7 @@ public sealed class SchemaInspector
         }
     }
 
-    private static bool IsTagCoverageComplete(MetadataCoverage coverage)
+    private static bool IsOptionalCoverageComplete(MetadataCoverage coverage)
         => coverage is MetadataCoverage.Unsupported or MetadataCoverage.Available or MetadataCoverage.Absent;
 
     private static Dictionary<MetadataName, MetadataTable> SelectTables(SchemaMetadata metadata, DiscoveryOptions options, List<DiscoveryDiagnostic> diagnostics)
@@ -235,7 +251,8 @@ public sealed class SchemaInspector
     private static Table? MapTable(MetadataTable table, Dictionary<MetadataName, MetadataTable> selected,
         List<DiscoveryDiagnostic> diagnostics, (MetadataKey Key, UniqueConstraintMetadata? Metadata)[] uniqueKeys,
         DiscoveryOptions options, IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredMetadata,
-        ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags)
+        ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags,
+        SchemaSensitivityClassificationMetadata? classifications)
     {
         if (table.Columns.Count == 0) throw new NotSupportedException();
         var inspectDefaults = options.Features.Contains(SchemaFeature.Defaults);
@@ -244,10 +261,11 @@ public sealed class SchemaInspector
         {
             var structured = structuredMetadata?.GetValueOrDefault(new StructuredColumnIdentity(table.Identity, column.Name));
             var columnTags = tags?.Columns.GetValueOrDefault((table.Identity, column.Name)) ?? SchemaTags.Empty;
+            var classification = classifications?.Columns.GetValueOrDefault((table.Identity, column.Name));
             var mapped = structured is null
                 ? MapColumn(table.Identity, column, diagnostics, inspectDefaults,
-                    temporalMetadata?.GetFractionalSecondsPrecision(column), columnTags)
-                : MapStructuredColumn(table.Identity, column, structured, diagnostics, inspectDefaults, columnTags);
+                    temporalMetadata?.GetFractionalSecondsPrecision(column), columnTags, classification)
+                : MapStructuredColumn(table.Identity, column, structured, diagnostics, inspectDefaults, columnTags, classification);
             if (mapped is null) return null;
             columns.Add(mapped);
         }
@@ -385,11 +403,11 @@ public sealed class SchemaInspector
     }
 
     private static Column MapColumn(MetadataName table, MetadataColumn column,
-        List<DiscoveryDiagnostic> diagnostics, bool inspectDefaults, int? fractionalSecondsPrecision, IReadOnlyDictionary<string, string> tags)
+        List<DiscoveryDiagnostic> diagnostics, bool inspectDefaults, int? fractionalSecondsPrecision, IReadOnlyDictionary<string, string> tags, ColumnSensitivityClassification? classification)
     {
         if (column.Default is ColumnDefaultExpression expression && inspectDefaults)
         {
-            try { return MapColumn(column, null, expression, fractionalSecondsPrecision, tags); }
+            try { return MapColumn(column, null, expression, fractionalSecondsPrecision, tags, classification); }
             catch (ArgumentException)
             {
                 diagnostics.Add(new("SDI011", SchemaFeature.Defaults, MetadataCoverage.Unrepresentable,
@@ -403,11 +421,11 @@ public sealed class SchemaInspector
         }
 
         return MapColumn(column, column.Default is ColumnDefaultExpression or MetadataExpression ? null : column.Default,
-            null, fractionalSecondsPrecision, tags);
+            null, fractionalSecondsPrecision, tags, classification);
     }
 
     private static Column? MapStructuredColumn(MetadataName table, MetadataColumn column,
-        StructuredColumnMetadata metadata, List<DiscoveryDiagnostic> diagnostics, bool inspectDefaults, IReadOnlyDictionary<string, string> tags)
+        StructuredColumnMetadata metadata, List<DiscoveryDiagnostic> diagnostics, bool inspectDefaults, IReadOnlyDictionary<string, string> tags, ColumnSensitivityClassification? classification)
     {
         var label = $"The structured type for column '{column.Name}'";
         if (metadata.Type is not { } type)
@@ -437,11 +455,11 @@ public sealed class SchemaInspector
         return new Column(column.Name, type, sqlNull ? DBNull.Value : null,
             [column.Nullable.Value ? new NullableConstraint() : new NotNullableConstraint()],
             column.Comment, MapGeneration(column) as GeneratedColumnGeneration)
-        { Annotations = column.Annotations, Tags = tags };
+        { Annotations = column.Annotations, Tags = tags, SensitivityClassification = classification };
     }
 
     private static Column MapColumn(MetadataColumn column, object? defaultValue, ColumnDefaultExpression? expression,
-        int? fractionalSecondsPrecision, IReadOnlyDictionary<string, string> tags)
+        int? fractionalSecondsPrecision, IReadOnlyDictionary<string, string> tags, ColumnSensitivityClassification? classification)
     {
         if (column.Type is null || column.Nullable is null) throw new NotSupportedException();
         var constraints = new IConstraint[] { column.Nullable.Value ? new NullableConstraint() : new NotNullableConstraint() };
@@ -452,17 +470,17 @@ public sealed class SchemaInspector
         {
             return new Column(column.Name, type, defaultValue, constraints, column.Comment, generation: generation,
                 defaultExpression: expression)
-            { Annotations = column.Annotations, Tags = tags, FractionalSecondsPrecision = fractionalSecondsPrecision };
+            { Annotations = column.Annotations, Tags = tags, SensitivityClassification = classification, FractionalSecondsPrecision = fractionalSecondsPrecision };
         }
 
         return column.Length is { } length
             ? new VarLengthColumn(column.Name, type, length, defaultValue, constraints, column.Comment, native,
-                generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags }
+                generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags, SensitivityClassification = classification }
             : column.Precision is { } precision
                 ? new NumericColumn(column.Name, type, precision, column.Scale ?? 0, defaultValue, constraints, column.Comment, native,
-                    generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags }
+                    generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags, SensitivityClassification = classification }
                 : new Column(column.Name, type, defaultValue, constraints, column.Comment, native,
-                    generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags };
+                    generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags, SensitivityClassification = classification };
     }
 
     private static Expression Expression(MetadataExpression expression) => expression.Kind switch

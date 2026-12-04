@@ -55,10 +55,20 @@ public sealed class ColumnDocument
     public string? Description { get; set; }
     public Dictionary<string, string>? Annotations { get; set; }
     public Dictionary<string, string>? Tags { get; set; }
+    public SensitivityClassificationDocument? SensitivityClassification { get; set; }
     public NativeTypeDocument? NativeType { get; set; }
     public IdentityColumnDocument? Identity { get; set; }
     public GeneratedColumnDocument? Generated { get; set; }
     public List<CheckDocument> Checks { get; set; } = [];
+}
+
+public sealed class SensitivityClassificationDocument
+{
+    public string? Label { get; set; }
+    public string? LabelId { get; set; }
+    public string? InformationType { get; set; }
+    public string? InformationTypeId { get; set; }
+    public string? Rank { get; set; }
 }
 
 public sealed class StructuredColumnTypeDocument

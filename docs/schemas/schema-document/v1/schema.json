@@ -32,6 +32,18 @@
     }
   },
   "$defs": {
+    "sensitivityClassification": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "label": { "description": "Human-readable sensitivity label.", "type": "string" },
+        "labelId": { "description": "Identifier for the sensitivity label.", "type": "string" },
+        "informationType": { "description": "Human-readable type of information in the column.", "type": "string" },
+        "informationTypeId": { "description": "Identifier for the information type.", "type": "string" },
+        "rank": { "description": "Sensitivity rank, including an explicit none rank.", "enum": ["none", "low", "medium", "high", "critical"] }
+      }
+    },
     "tags": {
       "description": "Optional case-sensitive tags with string values.",
       "type": "object",
@@ -141,6 +153,7 @@
           "additionalProperties": { "type": "string" }
         },
         "tags": { "description": "Optional case-sensitive tags with string values for this column.", "$ref": "#/$defs/tags" },
+        "sensitivityClassification": { "description": "Optional sensitivity classification for this column.", "$ref": "#/$defs/sensitivityClassification" },
         "nativeType": { "description": "An optional provider-native type override and fallback policy.", "$ref": "#/$defs/nativeType" },
         "identity": { "description": "Identity or auto-increment generation settings.", "$ref": "#/$defs/identityColumn" },
         "generated": { "description": "Expression-based generated column settings.", "$ref": "#/$defs/generatedColumn" },

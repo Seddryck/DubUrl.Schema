@@ -384,6 +384,14 @@ public sealed partial class SchemaDocumentValidator : ISchemaDocumentValidator
                 "Column annotations require string values.", $"{path}.annotations"));
         }
         ValidateTags(column.Tags, $"{path}.tags", diagnostics);
+        if (column.SensitivityClassification is { } classification)
+        {
+            var classificationPath = $"{path}.sensitivityClassification";
+            if (classification is { Label: null, LabelId: null, InformationType: null, InformationTypeId: null, Rank: null })
+                diagnostics.Add(Error(SchemaDocumentDiagnosticCodes.RequiredValue, "A sensitivity classification requires at least one field.", classificationPath));
+            if (classification.Rank is { } rank && SensitivityClassificationMapping.ParseRank(rank) is null)
+                diagnostics.Add(Error(SchemaDocumentDiagnosticCodes.RequiredValue, "Unknown sensitivity rank.", $"{classificationPath}.rank"));
+        }
         RunRules(new ColumnValidationContext(column, path, columns, ValueConverter), rules.ColumnRules, diagnostics);
         ValidateChecks(column.Checks ?? [], $"{path}.checks", columns, diagnostics);
     }
