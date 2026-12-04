@@ -13,13 +13,15 @@ public class SchemaDocumentExportTests
 {
     [TestCase(SchemaDocumentFormat.Json)]
     [TestCase(SchemaDocumentFormat.Yaml)]
-    public void Export_RoundTrip_PreservesTagsIndependentlyOfAnnotations(SchemaDocumentFormat format)
+    public void Export_RoundTrip_PreservesTagsAnnotationsAndSensitivityClassification(SchemaDocumentFormat format)
     {
         var annotations = new Dictionary<string, string> { ["pii"] = "annotation" };
+        var classification = new ColumnSensitivityClassification("Équipe's label", "label-id", "Contact", "type-id", SensitivityRank.None);
         var email = new VarLengthColumn("email", DbType.String, 256)
         {
             Tags = new Dictionary<string, string> { ["pii"] = "true", ["PII"] = "" },
-            Annotations = annotations
+            Annotations = annotations,
+            SensitivityClassification = classification
         };
         var table = new Table(new DatabaseObjectName("customers"), [email, new("id", DbType.Int32)], null, null, null, annotations)
         {
@@ -46,8 +48,19 @@ public class SchemaDocumentExportTests
             Assert.That(restored.Columns["email"].Tags["pii"], Is.EqualTo("true"));
             Assert.That(restored.Columns["email"].Tags["PII"], Is.Empty);
             Assert.That(restored.Columns["email"].Annotations["pii"], Is.EqualTo("annotation"));
+            Assert.That(restored.Columns["email"].SensitivityClassification, Is.EqualTo(classification));
+            Assert.That(restored.Columns["id"].SensitivityClassification, Is.Null);
             Assert.That(restored.Columns["id"].Tags, Is.Empty);
         });
+    }
+
+    [TestCase(null, "tables[0].columns[0].sensitivityClassification")]
+    [TestCase("30", "tables[0].columns[0].sensitivityClassification.rank")]
+    public void SensitivityClassificationValidationReportsInvalidFields(string? rank, string path)
+    {
+        var document = new SchemaDocumentExporter().Map(new Schema([new Table("customers", [new("id", DbType.Int32)])]));
+        document.Tables[0].Columns[0].SensitivityClassification = new() { Rank = rank };
+        Assert.That(new SchemaDocumentValidator().Validate(document).Select(item => item.Path), Is.EqualTo(new[] { path }));
     }
 
     [Test]

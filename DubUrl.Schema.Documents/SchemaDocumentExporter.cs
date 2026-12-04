@@ -141,6 +141,8 @@ public sealed class SchemaDocumentExporter
             Description = column.Description,
             Annotations = column.Annotations.Count == 0 ? null : new Dictionary<string, string>(column.Annotations, StringComparer.Ordinal),
             Tags = column.Tags.Count == 0 ? null : new Dictionary<string, string>(column.Tags, StringComparer.Ordinal),
+            SensitivityClassification = column.SensitivityClassification is { } classification
+                ? SensitivityClassificationMapping.Export(classification) : null,
             Nullable = !column.Constraints.OfType<NotNullableConstraint>().Any(),
             Default = ColumnDefaultLiteral(column),
             DefaultExpression = column.DefaultExpression is null ? null : DefaultExpressionMapping.Export(column.DefaultExpression),

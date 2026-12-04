@@ -26,6 +26,7 @@ public class SchemaDocumentJsonSchemaTests
         [typeof(TableDocument)] = "table",
         [typeof(HierarchyDocument)] = "hierarchy",
         [typeof(ColumnDocument)] = "column",
+        [typeof(SensitivityClassificationDocument)] = "sensitivityClassification",
         [typeof(StructuredColumnTypeDocument)] = "structuredColumnType",
         [typeof(StructuredTypeDocument)] = "structuredType",
         [typeof(StructFieldDocument)] = "structField",
