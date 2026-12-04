@@ -8,6 +8,14 @@ namespace DubUrl.Schema;
 /// <summary>Inspects the analytical objects visible to the current connection.</summary>
 public sealed class AnalyticalMetadataInspector
 {
+    private readonly AnalyticalInspectionOptions? options;
+
+    public AnalyticalMetadataInspector() { }
+
+    /// <summary>Creates an inspector with explicit discovery options for its reads.</summary>
+    public AnalyticalMetadataInspector(AnalyticalInspectionOptions options)
+        => this.options = options ?? throw new ArgumentNullException(nameof(options));
+
     /// <summary>Opens and disposes a connection to the catalog selected by the URL.</summary>
     public async ValueTask<AnalyticalMetadata> InspectAsync(ConnectionUrl source,
         CancellationToken cancellationToken = default)
@@ -22,7 +30,7 @@ public sealed class AnalyticalMetadataInspector
                 return Failure(AnalyticalCoverage.Unsupported, "The provider does not support analytical metadata discovery.");
 
             using var connection = await source.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return await reader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            return await ReadAsync(reader, connection, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsConnectionFailure(exception, reader))
         {
@@ -46,13 +54,19 @@ public sealed class AnalyticalMetadataInspector
             reader = FindReader(source);
             return reader is null
                 ? Failure(AnalyticalCoverage.Unsupported, "The provider does not support analytical metadata discovery.")
-                : await reader.ReadAsync(borrowed, cancellationToken).ConfigureAwait(false);
+                : await ReadAsync(reader, borrowed, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsConnectionFailure(exception, reader))
         {
             return Failure(AnalyticalCoverage.Inaccessible, "The analytical metadata could not be accessed.");
         }
     }
+
+    private ValueTask<AnalyticalMetadata> ReadAsync(IAnalyticalMetadataReader reader, IDbConnection connection,
+        CancellationToken cancellationToken)
+        => options is null
+            ? reader.ReadAsync(connection, cancellationToken)
+            : reader.ReadAsync(connection, options, cancellationToken);
 
     private static IAnalyticalMetadataReader? FindReader(ConnectionUrl source)
         => source.TryGetCapability<AnalyticalDiscoveryCapability>(out var capability) ? capability?.Reader : null;

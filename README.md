@@ -59,6 +59,29 @@ For live consumer checks, set `DUBURL_ADOMD_TABULAR_TEST_URL` and
 `DUBURL_ADOMD_MULTIDIM_TEST_URL` to test models with the requested object types and run the filter
 `FullyQualifiedName~AnalyticalMetadataInspectorTests` in `DubUrl.Schema.Testing`.
 
+## Inspect semantic view metadata
+
+Providers that register an analytical discovery reader can expose semantic or metric views through
+`AnalyticalMetadataInspector`. Use `AnalyticalObjectKind.SemanticView` for views and
+`AnalyticalObjectKind.Measure` for their measures, including Snowflake metrics.
+`DimensionField` and `Fact` describe queryable dimensions and row-level facts. The
+`AnalyticalObjectId.SemanticView` and `LogicalTable` properties identify qualified membership.
+Check the relevant feature coverage before interpreting an empty collection.
+
+For a DuckDB provider with extension discovery support, load the supported `semantic_views`
+extension on an open connection and opt in using the borrowed-connection overload:
+
+```csharp
+var inspector = new AnalyticalMetadataInspector(new AnalyticalInspectionOptions
+{
+    SemanticViewExtension = "semantic_views"
+});
+var metadata = await inspector.InspectAsync(connectionUrl, openConnection, cancellationToken);
+```
+
+Discovery leaves the connection open and never installs or loads extensions. Provider prerequisites
+and supported extension and driver versions are documented by their respective provider packages.
+
 ## Build and test
 
 ```powershell
