@@ -103,17 +103,26 @@ public sealed class PartitionLayout
             throw new ArgumentException("A partition layout requires at least one partition.", nameof(partitions));
 
         var identities = new HashSet<DatabaseObjectName>();
+        ValidatePartitions(Partitions, identities);
+        ValidateSupportObjects(SupportObjects, identities);
+    }
+
+    private void ValidatePartitions(ImmutableArray<TablePartition> partitions, HashSet<DatabaseObjectName> identities)
+    {
         var hashes = new HashSet<HashPartitionBounds>();
         var hasDefault = false;
-        foreach (var child in Partitions)
+        foreach (var child in partitions)
         {
             if (child?.Identity is null || !identities.Add(child.Identity))
                 throw new ArgumentException("Partition identities must be present and unique.", nameof(partitions));
             if (!ValidateBounds(child.Bounds, hashes, ref hasDefault))
                 throw new ArgumentException($"Partition '{child.Identity}' has missing or inconsistent {Strategy} bounds.", nameof(partitions));
         }
+    }
 
-        foreach (var support in SupportObjects)
+    private static void ValidateSupportObjects(ImmutableArray<PartitionSupportObject> supportObjects, HashSet<DatabaseObjectName> identities)
+    {
+        foreach (var support in supportObjects)
         {
             if (support?.Identity is null || !identities.Add(support.Identity)
                 || string.IsNullOrWhiteSpace(support.Kind) || !Enum.IsDefined(support.Ownership))

@@ -19,17 +19,16 @@ internal static class PartitionDocumentMapping
     private static TablePartition MapChild(TablePartitionDocument child, SchemaDocumentValueConverter converter)
     {
         ArgumentNullException.ThrowIfNull(child);
-        var bounds = child.Kind switch
+        var bounds = child switch
         {
-            "range" when child.Values is null && child.Modulus is null && child.Remainder is null
-                && child.Lower is not null && child.Upper is not null
-                => (PartitionBounds)new RangePartitionBounds(Tuple(child.Lower, converter), Tuple(child.Upper, converter),
+            { Kind: "range", Values: null, Modulus: null, Remainder: null, Lower: { } lower, Upper: { } upper }
+                => (PartitionBounds)new RangePartitionBounds(Tuple(lower, converter), Tuple(upper, converter),
                     child.LowerInclusive ?? true, child.UpperInclusive ?? false),
-            "list" when !HasRangeFields(child) && child.Modulus is null && child.Remainder is null && child.Values is not null
-                => new ListPartitionBounds(child.Values.Select(tuple => Tuple(tuple, converter))),
-            "hash" when !HasRangeFields(child) && child.Values is null && child.Modulus is { } modulus && child.Remainder is { } remainder
+            { Kind: "list", Modulus: null, Remainder: null, Values: { } values } when !HasRangeFields(child)
+                => new ListPartitionBounds(values.Select(tuple => Tuple(tuple, converter))),
+            { Kind: "hash", Values: null, Modulus: { } modulus, Remainder: { } remainder } when !HasRangeFields(child)
                 => new HashPartitionBounds(modulus, remainder),
-            "default" when !HasRangeFields(child) && child.Values is null && child.Modulus is null && child.Remainder is null
+            { Kind: "default", Values: null, Modulus: null, Remainder: null } when !HasRangeFields(child)
                 => new DefaultPartitionBounds(),
             _ => throw new ArgumentException("A partition must supply the fields for its declared bounds kind.")
         };

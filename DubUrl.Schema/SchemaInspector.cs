@@ -70,20 +70,12 @@ public sealed class SchemaInspector
         if (borrowed.State != System.Data.ConnectionState.Open)
             throw new ArgumentException("A borrowed connection must already be open.", nameof(borrowed));
         SchemaMetadata metadata;
-        IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredColumns = null;
+        IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredColumns;
         SchemaTagMetadata? tags = null;
         SchemaSensitivityClassificationMetadata? classifications = null;
         try
         {
-            if (reader is IStructuredColumnMetadataReader structuredReader)
-            {
-                var result = await structuredReader.ReadWithStructuredTypesAsync(borrowed, readOptions, cancellationToken).ConfigureAwait(false);
-                (metadata, structuredColumns) = (result.Metadata, result.StructuredColumns);
-            }
-            else
-            {
-                metadata = await reader.ReadAsync(borrowed, readOptions, cancellationToken).ConfigureAwait(false);
-            }
+            (metadata, structuredColumns) = await ReadTablesAsync(reader, borrowed, readOptions, cancellationToken).ConfigureAwait(false);
             if (reader is ISchemaTagMetadataReader tagReader)
                 tags = await tagReader.ReadTagsAsync(borrowed, readOptions, metadata, cancellationToken).ConfigureAwait(false);
             if (reader is ISchemaSensitivityClassificationMetadataReader classificationReader)
@@ -101,6 +93,18 @@ public sealed class SchemaInspector
         cancellationToken.ThrowIfCancellationRequested();
         return Map(metadata, options, cancellationToken, reader as IUniqueConstraintMetadataReader, structuredColumns,
             reader as IHierarchyMetadataReader, reader as ITemporalColumnMetadataReader, tags, classifications, partitions);
+    }
+
+    private static async Task<(SchemaMetadata Metadata, IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? StructuredColumns)>
+        ReadTablesAsync(ISchemaMetadataReader reader, DbConnection connection, DiscoveryOptions options, CancellationToken cancellationToken)
+    {
+        if (reader is IStructuredColumnMetadataReader structuredReader)
+        {
+            var result = await structuredReader.ReadWithStructuredTypesAsync(connection, options, cancellationToken).ConfigureAwait(false);
+            return (result.Metadata, result.StructuredColumns);
+        }
+
+        return (await reader.ReadAsync(connection, options, cancellationToken).ConfigureAwait(false), null);
     }
 
     private static async Task<PartitionMetadata> ReadPartitionsAsync(IPartitionMetadataReader reader, DbConnection connection,
@@ -176,7 +180,7 @@ public sealed class SchemaInspector
         var diagnostics = new List<DiscoveryDiagnostic>();
         var coverage = GetRequestedCoverage(metadata, options, diagnostics);
         var selected = SelectTables(metadata, options, diagnostics);
-        diagnostics.AddRange(metadata.Diagnostics.Where(item => coverage.ContainsKey(item.Feature) && (item.Object is null || selected.ContainsKey(item.Object))));
+        AddSelectedDiagnostics(metadata, coverage, selected, diagnostics);
         var partitionCoverage = ApplyPartitionInventory(selected, partitions, diagnostics);
         var tables = new List<Table>();
         var indexes = new List<Index>();
@@ -189,7 +193,7 @@ public sealed class SchemaInspector
                 var unique = table.UniqueConstraints.OrderBy(key => key.Name, StringComparer.Ordinal)
                     .Select(key => (Key: key, Metadata: uniqueMetadata?.GetUniqueConstraintMetadata(table, key))).ToArray();
                 var layout = partitions?.Layouts.GetValueOrDefault(Name(table.Identity));
-                if (layout is not null && !ValidatePartitionKeys(table, layout, diagnostics))
+                if (!ValidatePartitionKeys(table, layout, diagnostics))
                 {
                     ApplyDiagnosticCoverage(coverage, diagnostics);
                     return new(null, false, false, coverage, diagnostics.ToArray()) { PartitionCoverage = MetadataCoverage.Unrepresentable };
@@ -217,8 +221,16 @@ public sealed class SchemaInspector
         return CompleteResult(metadata, options, diagnostics, coverage, tables, indexes, views, hierarchies, tags, classifications, partitionCoverage);
     }
 
-    private static bool ValidatePartitionKeys(MetadataTable table, PartitionLayout layout, List<DiscoveryDiagnostic> diagnostics)
+    private static void AddSelectedDiagnostics(SchemaMetadata metadata, Dictionary<SchemaFeature, MetadataCoverage> coverage,
+        Dictionary<MetadataName, MetadataTable> selected, List<DiscoveryDiagnostic> diagnostics)
+        => diagnostics.AddRange(metadata.Diagnostics.Where(item =>
+            coverage.ContainsKey(item.Feature) && (item.Object is null || selected.ContainsKey(item.Object))));
+
+    private static bool ValidatePartitionKeys(MetadataTable table, PartitionLayout? layout, List<DiscoveryDiagnostic> diagnostics)
     {
+        if (layout is null)
+            return true;
+
         try
         {
             layout.ValidateTable(Name(table.Identity), table.Columns.Select(column => column.Name));
@@ -242,25 +254,30 @@ public sealed class SchemaInspector
         if (partitions is null)
             return coverage;
 
-        var byIdentity = selected.Keys.ToDictionary(Name);
-        foreach (var (parent, layout) in partitions.Layouts)
-        {
-            foreach (var child in layout.Partitions)
-            {
-                if (!byIdentity.TryGetValue(child.Identity, out var identity))
-                    continue;
+        return FoldPartitionChildren(selected, partitions, diagnostics);
+    }
 
-                if (byIdentity.ContainsKey(parent) && !partitions.Layouts.ContainsKey(child.Identity))
-                {
-                    selected.Remove(identity);
-                }
-                else
-                {
-                    coverage = MetadataCoverage.Unrepresentable;
-                    diagnostics.Add(new("SDI025", SchemaFeature.Tables, coverage,
-                        "The selected partition child cannot be represented without its full parent layout.", identity));
-                }
+    private static MetadataCoverage FoldPartitionChildren(Dictionary<MetadataName, MetadataTable> selected,
+        PartitionMetadata partitions, List<DiscoveryDiagnostic> diagnostics)
+    {
+        var coverage = partitions.Coverage;
+        var byIdentity = selected.Keys.ToDictionary(Name);
+        var relationships = partitions.Layouts.SelectMany(entry =>
+            entry.Value.Partitions.Select(child => (Parent: entry.Key, Child: child.Identity)));
+        foreach (var (parent, child) in relationships)
+        {
+            if (!byIdentity.TryGetValue(child, out var identity))
+                continue;
+
+            if (byIdentity.ContainsKey(parent) && !partitions.Layouts.ContainsKey(child))
+            {
+                selected.Remove(identity);
+                continue;
             }
+
+            coverage = MetadataCoverage.Unrepresentable;
+            diagnostics.Add(new("SDI025", SchemaFeature.Tables, coverage,
+                "The selected partition child cannot be represented without its full parent layout.", identity));
         }
 
         return coverage;
