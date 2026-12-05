@@ -87,6 +87,10 @@ SQL Server and Teradata character columns require explicit dimensions. Use `new 
 
 MySQL bounded logical strings render as `VARCHAR(length)`. Explicit native `VARCHAR`/`CHAR` dimensions are preserved. Primary, unique, unique-index and both foreign-key endpoints reject `TEXT`/`BLOB` key types with an error requesting bounded metadata.
 
+Use `renderer.GetStringLengthEnforcement(column)` to query what the resolved storage type guarantees without connecting to a database. The result uses the same native type selection, logical fallback, and dimensions as DDL rendering. The result can report an enforced bound, unbounded storage, a declared but unenforced length, or an unknown outcome. Providers that have yet to adopt the capability report unknown.
+
+`GuaranteesMaximum(maximum, unit)` checks for an equal or stricter bound in the same known unit. Use it when your check measures length with the same semantics, then decide which constraints to put in the schema model. The renderer emits declared checks as usual.
+
 DuckDB foreign keys render inside `CREATE TABLE`. Tables are created in dependency order and dropped in reverse order. Dependency cycles produce an error. Self references are supported by current DuckDB for rows referencing previously inserted parents; same-statement self references remain subject to engine limitations. SQLite retains inline foreign keys without requiring dependency order.
 
 For an existing parent table, pass its metadata in `new Schema(tablesToCreate, indexes, views, externalTables: existingParents)`. External tables are validated as reference targets but never created or dropped. References without either created or external metadata still fail validation.

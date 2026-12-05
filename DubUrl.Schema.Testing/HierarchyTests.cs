@@ -120,7 +120,7 @@ public class HierarchyTests
     public void PreflightUsesTheProvidersPlanAndPassesCreationOptions()
     {
         var dialect = new Mock<IDialect>();
-        var sql = new Mock<ISchemaSqlRenderer>();
+        var sql = new Mock<ISchemaSqlRenderer> { CallBase = true };
         var hierarchy = sql.As<IHierarchySqlRenderer>();
         dialect.SetupGet(value => value.SchemaSqlRenderer).Returns(sql.Object);
         var duck = Dialect<DuckDbDialect>();
@@ -131,8 +131,8 @@ public class HierarchyTests
         hierarchy.Setup(value => value.PlanHierarchy(dialect.Object, It.Is<HierarchyContext>(context =>
                 context.NodeKey.Name == "id" && context.Options == SchemaCreationOptions.DropIfExists)))
             .Returns(new HierarchyStoragePlan(HierarchyRepresentation.HierarchyId, false, [path], []));
-        sql.Setup(value => value.RenderColumnType(dialect.Object, "HIERARCHYID", null, 0, 0, true))
-            .Returns("HIERARCHYID");
+        sql.Setup(value => value.ResolveColumnType(dialect.Object, "HIERARCHYID", null, 0, 0, true))
+            .Returns(new ColumnTypeResolution("HIERARCHYID", StringLengthEnforcement.Unknown));
         var nativeTypes = new NativeTypeRegistry().Register<IDialect>("hierarchyid");
         var renderer = new SchemaScriptRenderer(dialect.Object, SchemaCreationOptions.DropIfExists, nativeTypes);
 

@@ -26,6 +26,101 @@ public class SchemaSqlRendererExtensionTests
     }
 
     [Test]
+    public void StringLengthLookupUsesTheNativeResolutionAlsoUsedByDdl()
+    {
+        var nativeTypes = new NativeTypeRegistry().Register<ProviderDialect>("test_text");
+        var renderer = new SchemaScriptRenderer(new ProviderDialect(source, new StringLengthRenderer()), nativeTypes: nativeTypes);
+        var check = new CheckConstraint(new FunctionColumnIdentityExpression("Length", "value"), "<=", new ValueExpression(12));
+        var column = new VarLengthColumn("value", DbType.AnsiString, 12, constraints: [check],
+            nativeType: new NativeDatabaseType("test_text"));
+        var schema = new Schema([new Table("sample", [column])]);
+
+        var report = renderer.GetStringLengthEnforcement(column);
+        var sql = renderer.Render(schema);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report, Is.EqualTo(StringLengthEnforcement.Enforced(8, StringLengthUnit.Characters)));
+            Assert.That(report.GuaranteesMaximum(8, StringLengthUnit.Characters), Is.True);
+            Assert.That(report.GuaranteesMaximum(12, StringLengthUnit.Characters), Is.True);
+            Assert.That(report.GuaranteesMaximum(7, StringLengthUnit.Characters), Is.False);
+            Assert.That(report.GuaranteesMaximum(12, StringLengthUnit.Bytes), Is.False);
+            Assert.That(sql, Does.Contain("TEST_TEXT(8)"));
+            Assert.That(sql, Does.Contain("CHECK (LEN([value]) <= 12)"));
+            Assert.That(renderer.Plan(schema).Single().CommandText, Does.Contain("TEST_TEXT(8)"));
+        }
+    }
+
+    [Test]
+    public void StringLengthLookupUsesTheLogicalTypeAfterNativeFallback()
+    {
+        var renderer = new SchemaScriptRenderer(new ProviderDialect(source, new StringLengthRenderer()));
+        var column = new VarLengthColumn("value", DbType.AnsiString, 12,
+            nativeType: new NativeDatabaseType("test_text"), nativeTypeFallback: NativeTypeFallback.LogicalType);
+
+        Assert.That(renderer.GetStringLengthEnforcement(column),
+            Is.EqualTo(StringLengthEnforcement.Enforced(12, StringLengthUnit.Bytes)));
+        Assert.That(renderer.Render(new Schema([new Table("sample", [column])])), Does.Contain("VARCHAR(12)"));
+    }
+
+    [TestCase(VarLengthColumn.Unbounded, StringLengthEnforcementKind.Unbounded)]
+    [TestCase(12, StringLengthEnforcementKind.DeclaredButUnenforced)]
+    public void StringLengthLookupPreservesNonEnforcingProviderReports(int length, StringLengthEnforcementKind expected)
+    {
+        var renderer = new SchemaScriptRenderer(new ProviderDialect(source, new StringLengthRenderer()));
+        var column = new VarLengthColumn("value", DbType.String, length);
+
+        var report = renderer.GetStringLengthEnforcement(column);
+        Assert.That(report.Kind, Is.EqualTo(expected));
+        Assert.That(report.GuaranteesMaximum(12, StringLengthUnit.Characters), Is.False);
+    }
+
+    [Test]
+    public void StringLengthLookupPreservesNativeSelectionAndDimensionErrors()
+    {
+        var renderer = new SchemaScriptRenderer(new ProviderDialect(source, new StringLengthRenderer()));
+        var missingNative = new VarLengthColumn("value", DbType.AnsiString, 12,
+            nativeType: new NativeDatabaseType("test_text"));
+        var invalidLength = new VarLengthColumn("value", DbType.AnsiStringFixedLength, VarLengthColumn.Unbounded);
+
+        foreach (var column in new[] { missingNative, invalidLength })
+        {
+            var schema = new Schema([new Table("sample", [column])]);
+            var ddlError = Assert.Throws<NotSupportedException>(() => renderer.Render(schema));
+            Assert.That(() => renderer.GetStringLengthEnforcement(column),
+                Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(ddlError!.Message));
+        }
+    }
+
+    [Test]
+    public void StringLengthLookupReportsUnknownForLegacyStructuredAndComputedColumns()
+    {
+        var legacy = new SchemaScriptRenderer(new ProviderDialect(source, StandardSchemaSqlRenderer.Instance));
+        var scalar = new VarLengthColumn("value", DbType.AnsiString, 12);
+        Assert.That(legacy.GetStringLengthEnforcement(scalar), Is.EqualTo(StringLengthEnforcement.Unknown));
+        Assert.That(legacy.Render(new Schema([new Table("sample", [scalar])])), Does.Contain("VARCHAR(12)"));
+
+        var renderer = new SchemaScriptRenderer(new ProviderDialect(source, new StringLengthRenderer()));
+        var structured = new Column("json", new StructuredColumnType(new JsonType(), StructuredStorage.JsonText));
+        var computed = new VarLengthColumn("computed", DbType.AnsiString, 12,
+            generation: new GeneratedColumnGeneration(new ValueExpression("text")));
+        Assert.That(renderer.GetStringLengthEnforcement(structured), Is.EqualTo(StringLengthEnforcement.Unknown));
+        Assert.That(renderer.GetStringLengthEnforcement(computed), Is.EqualTo(StringLengthEnforcement.Unknown));
+    }
+
+    private sealed class StringLengthRenderer : StandardSchemaSqlRenderer
+    {
+        public override ColumnTypeResolution ResolveColumnType(IDialect dialect, string type, int? length, int precision, int scale, bool nativeType)
+            => (type, length, nativeType) switch
+            {
+                ("TEST_TEXT", > 0, true) => new("TEST_TEXT(8)", StringLengthEnforcement.Enforced(8, StringLengthUnit.Characters)),
+                ("VARCHAR", > 0, false) => new($"VARCHAR({length})", StringLengthEnforcement.Enforced(length.Value, StringLengthUnit.Bytes)),
+                ("NVARCHAR", -1, false) => new("TEXT", StringLengthEnforcement.Unbounded),
+                ("NVARCHAR", > 0, false) => new($"TEXT({length})", StringLengthEnforcement.DeclaredButUnenforced(length.Value, StringLengthUnit.Unknown)),
+                _ => base.ResolveColumnType(dialect, type, length, precision, scale, nativeType),
+            };
+    }
+
+    [Test]
     public void TagsUseIndependentProviderHooksAndPreserveAnnotations()
     {
         var tags = new Dictionary<string, string> { ["pii"] = "true" };

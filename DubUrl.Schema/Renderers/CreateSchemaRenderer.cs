@@ -95,23 +95,32 @@ public class CreateSchemaRenderer : RendererEngine
     {
         if (value is not ColumnViewModel column)
             throw new ArgumentException("The column type formatter requires a column view model.", nameof(value));
+        return SelectColumnType(column, dialect, nativeTypes).Type;
+    }
+
+    private static (string Type, bool IsNative) SelectColumnType(ColumnViewModel column, IDialect dialect, NativeTypeRegistry nativeTypes)
+    {
         if (column.Source.FractionalSecondsPrecision is { } precision)
         {
             var type = (dialect.SchemaSqlRenderer as ITemporalColumnSqlRenderer)
                 ?.RenderTemporalColumnType(dialect, column.Source.Type, precision);
-            return type ?? throw new NotSupportedException(
-                $"Dialect '{dialect.GetType().Name}' cannot render {column.Type} with fractional seconds precision {precision}.");
+            return (type ?? throw new NotSupportedException(
+                $"Dialect '{dialect.GetType().Name}' cannot render {column.Type} with fractional seconds precision {precision}."), false);
         }
         if (column.Source.StructuredType is not null)
-            return column.PlannedStructuredType ?? throw new NotSupportedException("A structured type requires a table-aware provider plan.");
-        if (column.NativeType is null)
-            return dialect.DbTypeMapper.ToDictionary()[column.Type].ToString()!;
-        if (nativeTypes.TryResolve(dialect, column.NativeType, out var nativeType))
-            return nativeType;
-        if (column.NativeTypeFallback == NativeTypeFallback.LogicalType)
-            return dialect.DbTypeMapper.ToDictionary()[column.Type].ToString()!;
-        throw new NotSupportedException(
-            $"Native type '{column.NativeType.Name}' is not supported by dialect '{dialect.GetType().Name}'.");
+            return (column.PlannedStructuredType ?? throw new NotSupportedException("A structured type requires a table-aware provider plan."), false);
+        if (column.NativeType is { } native)
+        {
+            if (nativeTypes.TryResolve(dialect, native, out var nativeType))
+                return (nativeType, true);
+            if (column.NativeTypeFallback != NativeTypeFallback.LogicalType)
+            {
+                throw new NotSupportedException(
+                    $"Native type '{native.Name}' is not supported by dialect '{dialect.GetType().Name}'.");
+            }
+        }
+
+        return (dialect.DbTypeMapper.ToDictionary()[column.Type].ToString()!, false);
     }
 
     private static string RenderColumnSpecification(object? value, IDialect dialect, NativeTypeRegistry nativeTypes)
@@ -121,22 +130,21 @@ public class CreateSchemaRenderer : RendererEngine
 
         if (column.PlannedSpecification is not null) return column.PlannedSpecification;
         var type = ResolveColumnType(column, dialect, nativeTypes);
-        return RenderGeneration(column, dialect, type);
+        return RenderGeneration(column, dialect, type.SqlType);
     }
 
-    internal static string ResolveColumnType(ColumnViewModel column, IDialect dialect, NativeTypeRegistry nativeTypes)
+    internal static ColumnTypeResolution ResolveColumnType(ColumnViewModel column, IDialect dialect, NativeTypeRegistry nativeTypes)
     {
-        var type = RenderColumnType(column, dialect, nativeTypes);
-        if (column.Source.StructuredType is null && column.Source.FractionalSecondsPrecision is null)
-        {
-            type = dialect.SchemaSqlRenderer.RenderColumnType(dialect, type, column.DeclaredLength,
-                column.Precision, column.Scale,
-                column.NativeType is not null && nativeTypes.TryResolve(dialect, column.NativeType, out _));
-        }
-        if (column.IsKey)
-            dialect.SchemaSqlRenderer.ValidateKeyColumn(dialect, type, column.TableIdentity?.ToString() ?? "unknown", column.Name);
+        var (type, isNative) = SelectColumnType(column, dialect, nativeTypes);
+        var renderer = dialect.SchemaSqlRenderer;
+        var resolution = column.Source.StructuredType is null && column.Source.FractionalSecondsPrecision is null
+            ? renderer.ResolveColumnType(dialect, type, column.DeclaredLength, column.Precision, column.Scale, isNative)
+            : new ColumnTypeResolution(type, StringLengthEnforcement.Unknown);
 
-        return type;
+        if (column.IsKey)
+            renderer.ValidateKeyColumn(dialect, resolution.SqlType, column.TableIdentity?.ToString() ?? "unknown", column.Name);
+
+        return resolution;
     }
 
     internal static string PlanStructuredType(TableViewModel table, ColumnViewModel column,
@@ -205,7 +213,7 @@ public class CreateSchemaRenderer : RendererEngine
     {
         var identity = table.Identity;
         return new(new(identity.Name, identity.Schema, identity.Database, identity.Catalog),
-            column.Name, ResolveColumnType(column, dialect, nativeTypes), primaryColumns,
+            column.Name, ResolveColumnType(column, dialect, nativeTypes).SqlType, primaryColumns,
             table.PrimaryKey?.Name ?? column.PrimaryKey?.Name, table.PrimaryKey is not null,
             column.Nullable is not null, column.NotNullable is not null, column.Unique is not null,
             GenerationContext(column, dialect),

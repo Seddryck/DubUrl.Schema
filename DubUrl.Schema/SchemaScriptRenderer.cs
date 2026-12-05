@@ -59,6 +59,19 @@ public class SchemaScriptRenderer
     public IReadOnlyList<HierarchyPlan> PreflightHierarchies(Schema schema)
         => Array.AsReadOnly(HierarchyPlanning.Plan(schema, Dialect, Options, NativeTypes).Select(plan => plan.Report).ToArray());
 
+    /// <summary>Reports the effective string-length enforcement for a column without opening a connection.</summary>
+    /// <remarks>Uses the dialect and native type registry configured for this renderer. Structured and computed
+    /// columns report unknown because their storage may depend on the containing table or expression.
+    /// The caller decides which length checks to declare.</remarks>
+    public StringLengthEnforcement GetStringLengthEnforcement(Column column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        if (column.StructuredType is not null || column.Generation is GeneratedColumnGeneration)
+            return StringLengthEnforcement.Unknown;
+
+        return CreateSchemaRenderer.ResolveColumnType(new ColumnViewModel(column), Dialect, NativeTypes).StringLength;
+    }
+
     public virtual string Render(Schema schema)
     {
         if (Dialect.SchemaSqlRenderer is ISchemaCommandSqlRenderer
