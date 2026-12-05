@@ -27,6 +27,7 @@ public class Table
     }
 
     public Hierarchy? Hierarchy { get; }
+    public PartitionLayout? Partitioning { get; }
     public DubUrl.Querying.Dialects.TablePhysicalOptions? PhysicalOptions { get; }
 
     public Table(string name, Column[] columns, Constraint[]? constraints = null, string? description = null)
@@ -46,8 +47,14 @@ public class Table
     public Table(DatabaseObjectName identity, Column[] columns, Constraint[]? constraints, string? description,
         DubUrl.Querying.Dialects.TablePhysicalOptions? physicalOptions, IReadOnlyDictionary<string, string>? annotations,
         Hierarchy? hierarchy)
+        : this(identity, columns, constraints, description, physicalOptions, annotations, hierarchy, null) { }
+
+    public Table(DatabaseObjectName identity, Column[] columns, Constraint[]? constraints, string? description,
+        DubUrl.Querying.Dialects.TablePhysicalOptions? physicalOptions, IReadOnlyDictionary<string, string>? annotations,
+        Hierarchy? hierarchy, PartitionLayout? partitioning)
     {
         Hierarchy = hierarchy;
+        Partitioning = partitioning;
         Annotations = annotations?.ToImmutableSortedDictionary(StringComparer.Ordinal)
             ?? ImmutableSortedDictionary<string, string>.Empty;
         if (Annotations.Any(annotation => annotation.Value is null))
@@ -57,6 +64,8 @@ public class Table
         Name = identity.Name;
         Columns = OrderedImmutableDictionary<string, Column>.From(
                     columns.Select(c => new KeyValuePair<string, Column>(c.Name, c)));
+
+        Partitioning?.ValidateTable(Identity, Columns.Keys);
 
         var tableConstraints = NormalizePrimaryKey(constraints ?? []);
         Constraints = new(tableConstraints.Select(constraint => constraint is UniquenessConstraint unique

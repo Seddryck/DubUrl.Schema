@@ -94,6 +94,7 @@
         },
         "primaryKey": { "description": "The canonical table-level primary key.", "$ref": "#/$defs/primaryKey" },
         "hierarchy": { "description": "An optional hierarchy declared over the table's node key.", "$ref": "#/$defs/hierarchy" },
+        "partitioning": { "description": "An explicit optional partition layout.", "$ref": "#/$defs/partitionLayout" },
         "uniqueConstraints": {
           "description": "Named or unnamed UNIQUE tuples in declaration order.",
           "type": "array",
@@ -112,6 +113,95 @@
           "items": { "$ref": "#/$defs/foreignKey" },
           "default": []
         }
+      }
+    },
+    "partitionLayout": {
+      "description": "An explicit range, list or hash layout for the containing table.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy", "keys", "partitions"],
+      "properties": {
+        "strategy": { "description": "The explicitly requested partition strategy.", "enum": ["range", "list", "hash"] },
+        "keys": { "description": "Distinct table column names in partition key order.", "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1, "uniqueItems": true },
+        "partitions": { "description": "Named partitions in declaration order.", "type": "array", "items": { "$ref": "#/$defs/tablePartition" }, "minItems": 1 },
+        "supportObjects": { "description": "Provider support objects and their ownership.", "type": "array", "items": { "$ref": "#/$defs/partitionSupportObject" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "strategy": { "const": "range" } } },
+          "then": { "properties": { "partitions": { "items": { "properties": { "kind": { "enum": ["range", "default"] } } } } } }
+        },
+        {
+          "if": { "properties": { "strategy": { "const": "list" } } },
+          "then": { "properties": { "partitions": { "items": { "properties": { "kind": { "enum": ["list", "default"] } } } } } }
+        },
+        {
+          "if": { "properties": { "strategy": { "const": "hash" } } },
+          "then": { "properties": { "partitions": { "items": { "properties": { "kind": { "const": "hash" } } } } } }
+        }
+      ]
+    },
+    "tablePartition": {
+      "description": "A named partition with fields for exactly one bounds kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["identity", "kind"],
+      "properties": {
+        "identity": { "description": "The structured object identity, with qualifiers preserved.", "$ref": "#/$defs/databaseObjectName" },
+        "kind": { "description": "The bounds kind or provider support-object role.", "enum": ["range", "list", "hash", "default"] },
+        "lower": { "description": "The lower range endpoint in partition key order.", "$ref": "#/$defs/partitionRangeTuple" },
+        "upper": { "description": "The upper range endpoint in partition key order.", "$ref": "#/$defs/partitionRangeTuple" },
+        "lowerInclusive": { "description": "Whether the lower endpoint is included.", "type": "boolean", "default": true },
+        "upperInclusive": { "description": "Whether the upper endpoint is included.", "type": "boolean", "default": false },
+        "values": { "description": "List partition tuples in partition key order.",
+          "type": "array",
+          "items": { "type": "array", "items": { "$ref": "#/$defs/literal" }, "minItems": 1 },
+          "minItems": 1
+        },
+        "modulus": { "description": "The positive hash modulus.", "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "remainder": { "description": "The zero-based hash remainder.", "type": "integer", "minimum": 0, "maximum": 2147483647 }
+      },
+      "oneOf": [
+        {
+          "required": ["lower", "upper"],
+          "properties": { "kind": { "const": "range" }, "values": false, "modulus": false, "remainder": false }
+        },
+        {
+          "required": ["values"],
+          "properties": { "kind": { "const": "list" }, "lower": false, "upper": false, "lowerInclusive": false, "upperInclusive": false, "modulus": false, "remainder": false }
+        },
+        {
+          "required": ["modulus", "remainder"],
+          "properties": { "kind": { "const": "hash" }, "lower": false, "upper": false, "lowerInclusive": false, "upperInclusive": false, "values": false }
+        },
+        {
+          "properties": { "kind": { "const": "default" }, "lower": false, "upper": false, "lowerInclusive": false, "upperInclusive": false, "values": false, "modulus": false, "remainder": false }
+        }
+      ]
+    },
+    "partitionRangeTuple": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/literal", "properties": { "type": { "not": { "const": "null" } } } },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": { "type": { "enum": ["minimum", "maximum"] } }
+          }
+        ]
+      }
+    },
+    "partitionSupportObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["identity", "kind", "ownership"],
+      "properties": {
+        "identity": { "description": "The structured object identity, with qualifiers preserved.", "$ref": "#/$defs/databaseObjectName" },
+        "kind": { "description": "The bounds kind or provider support-object role.", "type": "string", "pattern": "\\S" },
+        "ownership": { "description": "Ownership of the support object during deployment.", "enum": ["table-owned", "external", "shared"] }
       }
     },
     "hierarchy": {

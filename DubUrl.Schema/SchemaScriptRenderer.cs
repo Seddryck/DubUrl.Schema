@@ -73,7 +73,8 @@ public class SchemaScriptRenderer
             model = new
             {
                 Tables = tables.ToArray(),
-                TablesToDrop = DropExisting ? OrderTablesToDrop(schema, tables) : tables.AsEnumerable().Reverse().ToArray(),
+                TablesToDrop = DropExisting ? OrderTablesToDrop(schema)
+                    .Select(table => tables.Single(model => model.Identity == table.Identity)).ToArray() : tables.Reverse().ToArray(),
                 Indexes = indexes,
                 Views = orderedViews,
                 ViewsToDrop = orderedViews.Reverse().ToArray()
@@ -87,7 +88,7 @@ public class SchemaScriptRenderer
     }
 
     private static bool RequiresCommandPlanning(Table table)
-        => table.Hierarchy is not null || table.Annotations.Count > 0
+        => table.Partitioning is not null || table.Hierarchy is not null || table.Annotations.Count > 0
             || table.Tags.Count > 0
             || table.Columns.Values.Any(column => column.Annotations.Count > 0 || column.Tags.Count > 0
                 || column.SensitivityClassification is not null);
@@ -96,25 +97,17 @@ public class SchemaScriptRenderer
     /// <remarks>Text export remains available through Render; this path never parses exported SQL.</remarks>
     public virtual IReadOnlyList<SchemaSqlCommand> Plan(Schema schema)
     {
+        PartitionPlanning.RequireProvider(Dialect, schema);
         schema = HierarchyPlanning.Expand(schema, Dialect, Options, NativeTypes);
         var commands = new List<SchemaSqlCommand>();
         var tables = PrepareTables(schema, commands);
         var indexes = CreateIndexModels(schema);
         var views = ViewDependencyPlanner.Order(schema.Views.Values).Select(view => new ViewViewModel(view)).ToArray();
-        var provider = Dialect.SchemaSqlRenderer;
-
         void Add(RendererEngine renderer, object model, SchemaSqlOperation operation, DatabaseObjectName name)
             => commands.Add(new(renderer.Render(model), operation, name.ToString()));
 
         if (DropExisting)
-        {
-            foreach (var view in views.Reverse())
-                Add(new DropViewsIfExistsRenderer(Dialect), new { model = new { ViewsToDrop = new[] { view } } }, SchemaSqlOperation.DropView, view.Identity);
-            // All modeled indexes belong to modeled tables. Dropping those tables also drops their
-            // indexes; separate DROP INDEX commands have incompatible provider syntax and are redundant.
-            foreach (var table in OrderTablesToDrop(schema, tables))
-                Add(new DropTablesIfExistsRenderer(Dialect), new { model = new { TablesToDrop = new[] { table } } }, SchemaSqlOperation.DropTable, table.Identity);
-        }
+            AddDropCommands(commands, schema, views);
 
         var createIndex = new CreateIndexRenderer(Dialect);
         AddTableCommands(commands, schema, tables, createIndex);
@@ -135,8 +128,48 @@ public class SchemaScriptRenderer
         foreach (var view in views)
             Add(new CreateViewsRenderer(Dialect), new { model = new { Views = new[] { view } } }, SchemaSqlOperation.CreateView, view.Identity);
 
-        // Snapshot the entire plan: rendering/validation failures must occur before execution begins.
-        return Array.AsReadOnly(provider.PlanCommands(Dialect, commands.AsReadOnly()).ToArray());
+        return FinalizeCommands(commands);
+    }
+
+    /// <summary>Plans only the removal of modeled tables and views in dependency order.</summary>
+    public IReadOnlyList<SchemaSqlCommand> PlanDrop(Schema schema)
+    {
+        PartitionPlanning.RequireProvider(Dialect, schema);
+        var commands = new List<SchemaSqlCommand>();
+        var views = ViewDependencyPlanner.Order(schema.Views.Values).Select(view => new ViewViewModel(view)).ToArray();
+        AddDropCommands(commands, schema, views);
+        return FinalizeCommands(commands);
+    }
+
+    private IReadOnlyList<SchemaSqlCommand> FinalizeCommands(List<SchemaSqlCommand> commands)
+        => Array.AsReadOnly(Dialect.SchemaSqlRenderer.PlanCommands(Dialect, commands.AsReadOnly()).ToArray());
+
+    private void AddDropCommands(List<SchemaSqlCommand> commands, Schema schema, ViewViewModel[] views)
+    {
+        var dropViews = new DropViewsIfExistsRenderer(Dialect);
+        foreach (var view in views.Reverse())
+        {
+            commands.Add(new(dropViews.Render(new { model = new { ViewsToDrop = new[] { view } } }),
+                SchemaSqlOperation.DropView, view.Identity.ToString()));
+        }
+
+        // Modeled indexes belong to modeled tables and are removed by their table drops.
+        var dropTables = new DropTablesIfExistsRenderer(Dialect);
+        foreach (var table in OrderTablesToDrop(schema))
+        {
+            var command = new SchemaSqlCommand(dropTables.Render(new { model = new { TablesToDrop = new[] { table } } }),
+                SchemaSqlOperation.DropTable, table.Identity.ToString());
+            AddTableLifecycleCommands(commands, schema, table, PartitionOperation.Drop, command);
+        }
+    }
+
+    private void AddTableLifecycleCommands(List<SchemaSqlCommand> commands, Schema schema, Table table,
+        PartitionOperation operation, SchemaSqlCommand defaultCommand)
+    {
+        if (table.Partitioning is { } layout)
+            commands.AddRange(PartitionPlanning.Plan(Dialect, new(schema, table, layout, operation, defaultCommand, Options)));
+        else
+            commands.Add(defaultCommand);
     }
 
     private TableViewModel[] PrepareTables(Schema schema, List<SchemaSqlCommand>? commands = null)
@@ -174,14 +207,15 @@ public class SchemaScriptRenderer
                     commands.AddRange(sequence.PlanIdentityPrerequisites(Dialect, context, identity.Seed, identity.Increment, DropExisting));
                 }
             }
-            commands.Add(new(create.Render(new
+            var source = schema.Tables[table.Identity.Key];
+            var command = new SchemaSqlCommand(create.Render(new
             {
                 model = new { Tables = new[] { table } },
                 PlanCommandsSeparately = true,
                 PlanProviderChecks = provider is not null
             }),
-                SchemaSqlOperation.CreateTable, table.Identity.ToString()));
-            var source = schema.Tables[table.Identity.Key];
+                SchemaSqlOperation.CreateTable, table.Identity.ToString());
+            AddTableLifecycleCommands(commands, schema, source, PartitionOperation.Create, command);
             AddAnnotationCommands(commands, source);
             AddTagCommands(commands, source);
             AddSensitivityClassificationCommands(commands, source);
@@ -260,18 +294,17 @@ public class SchemaScriptRenderer
         }
     }
 
-    private TableViewModel[] OrderTablesToDrop(Schema schema, TableViewModel[] tables)
+    private Table[] OrderTablesToDrop(Schema schema)
     {
         try
         {
-            return TableDependencyPlanner.Order(schema.Tables.Values).Reverse()
-                .Select(table => tables.Single(model => model.Identity == table.Identity)).ToArray();
+            return TableDependencyPlanner.Order(schema.Tables.Values).Reverse().ToArray();
         }
         catch (NotSupportedException) when (!Dialect.SchemaSqlRenderer.RequiresForeignKeyDependencyOrder)
         {
             // Preserve the existing rendering contract for dialects accepting
             // cyclic declarations. Such cycles have no topological drop order.
-            return tables.AsEnumerable().Reverse().ToArray();
+            return schema.Tables.Values.Reverse().ToArray();
         }
     }
 

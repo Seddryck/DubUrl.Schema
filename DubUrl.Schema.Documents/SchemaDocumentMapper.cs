@@ -79,7 +79,9 @@ public sealed class SchemaDocumentMapper : ISchemaDocumentMapper
         var hierarchy = document.Hierarchy is { } declaration
             ? new Hierarchy(declaration.NodeKey!, declaration.RequireParentExists ?? true, declaration.ParentColumnName ?? "parent_id")
             : null;
-        return new Table(MapIdentity(document.Identity), columns, constraints.ToArray(), document.Description, null, document.Annotations, hierarchy)
+        var partitioning = document.Partitioning is { } layout ? PartitionDocumentMapping.Map(layout, valueConverter) : null;
+        return new Table(MapIdentity(document.Identity), columns, constraints.ToArray(), document.Description, null, document.Annotations,
+            hierarchy, partitioning)
         { Tags = document.Tags ?? SchemaTags.Empty };
     }
 

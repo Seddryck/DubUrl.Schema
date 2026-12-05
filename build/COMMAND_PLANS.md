@@ -17,3 +17,11 @@ Additionally, all six changed Oracle shared expectations passed: `Shared_TableCo
 The public database tests verify model and fluent overloads, multiple tables, table/column comments containing SQL delimiters, chained views, reverse-order replacement, unique index enforcement, foreign-key deployment, first-failure diagnostics and partial-deployment cleanup. DuckDB additionally verifies sequence-backed generated values, seed/increment reset and sequence cleanup. Server tests used the repository's pinned disposable compose databases, generated in-memory passwords and automatic container/volume removal. SQLite and DuckDB used disposable files. All real database tests ran only on .NET 10.
 
 Full unit suites, unrelated provider database suites, PostgreSQL/SingleStore QA and database tests on .NET 8/9 were not run. No packages were published and no pull requests were merged.
+
+## Provider-owned partition commands
+
+Implement the optional `IPartitionSqlRenderer` interface on a provider's schema SQL renderer to opt in. Schema calls it per parent and lifecycle operation. The context includes the ordered layout, the effective model and its keys, constraints and indexes, and the normal parent-table command composed through the established table-definition hooks. Return `PartitionCommandPlan.Unsupported` with a diagnostic when the provider cannot represent the exact declaration for the target.
+
+Return each provider execution unit as its own `PartitionSqlCommand` in dependency order. Declare every qualified object the command changes, including implicit changes when a parent command creates or drops its children. The plan must account for the parent, all children and all table-owned support objects. External and shared support objects can be referenced by SQL as read-only dependencies. Return idempotent drop commands. Preserve these execution units in the provider's final `PlanCommands` processing. Schema still plans views, out-of-line constraints, comments and indexes through their existing hooks.
+
+The contract covers creation and drop. Engine-specific bounds and key rules, strategy/version qualification, and discovery of native catalog metadata belong to the provider.

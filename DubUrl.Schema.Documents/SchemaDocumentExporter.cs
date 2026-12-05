@@ -66,6 +66,7 @@ public sealed class SchemaDocumentExporter
             Annotations = new Dictionary<string, string>(table.Annotations, StringComparer.Ordinal),
             Tags = table.Tags.Count == 0 ? null : new Dictionary<string, string>(table.Tags, StringComparer.Ordinal),
             Columns = table.Columns.Values.Select(Column).ToList(),
+            Partitioning = table.Partitioning is { } layout ? PartitionDocumentMapping.Export(layout) : null,
             Hierarchy = table.Hierarchy is { } hierarchy
                 ? new() { NodeKey = hierarchy.NodeKey, ParentColumnName = hierarchy.ParentColumnName, RequireParentExists = hierarchy.RequireParentExists }
                 : null
@@ -285,7 +286,7 @@ public sealed class SchemaDocumentExporter
         },
         _ => throw new NotSupportedException("Unsupported expression.")
     };
-    private static LiteralDocument Literal(object? value) => value switch
+    internal static LiteralDocument Literal(object? value) => value switch
     {
         null => new() { Type = "null" },
         byte[] binary => new() { Type = "binary", Value = Convert.ToBase64String(binary) },
