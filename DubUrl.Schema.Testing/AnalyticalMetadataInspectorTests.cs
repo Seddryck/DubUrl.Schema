@@ -91,6 +91,38 @@ public class AnalyticalMetadataInspectorTests
         source.Verify(value => value.OpenAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Test]
+    public async Task ConfiguredInspectionForwardsTheNamedExtensionAndPreservesSemanticMembers()
+    {
+        var connection = new Mock<DbConnection>();
+        connection.SetupGet(value => value.State).Returns(ConnectionState.Open);
+        var options = new AnalyticalInspectionOptions { SemanticViewExtension = "semantic_views" };
+        var view = new AnalyticalSemanticViewName("db", "main", "Sales");
+        var viewId = view.ToObjectId();
+        var measureId = view.ToMemberId(AnalyticalObjectKind.Measure, "Revenue", "Orders");
+        var type = new AnalyticalDataType("DECIMAL(19,4)", DbType.Decimal, null, 19, 4);
+        var expected = new AnalyticalMetadata(
+            [new(viewId, "Sales", "Sales"), new(measureId, "Revenue", "Revenue") { Parent = viewId, DataType = type }],
+            [], new Dictionary<AnalyticalFeature, AnalyticalCoverage>
+            {
+                [AnalyticalFeature.SemanticViews] = AnalyticalCoverage.Available,
+                [AnalyticalFeature.Measures] = AnalyticalCoverage.Available
+            }, []);
+        var reader = new Mock<IAnalyticalMetadataReader>();
+        reader.Setup(value => value.ReadAsync(connection.Object, options, default)).ReturnsAsync(expected);
+        var source = new ConnectionUrl(SourceUrl, Registry(reader.Object));
+
+        var result = await new AnalyticalMetadataInspector(options).InspectAsync(source, connection.Object);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Coverage[AnalyticalFeature.SemanticViews], Is.EqualTo(AnalyticalCoverage.Available));
+            Assert.That(result.Objects.Single(item => item.Id == measureId).Parent, Is.EqualTo(viewId));
+            Assert.That(result.Objects.Single(item => item.Id == measureId).DataType, Is.EqualTo(type));
+        });
+        connection.Verify(value => value.Close(), Times.Never);
+    }
+
     [Category("LiveSsas")]
     [TestCase("DUBURL_ADOMD_TABULAR_TEST_URL", AnalyticalObjectKind.Table, AnalyticalObjectKind.Column)]
     [TestCase("DUBURL_ADOMD_MULTIDIM_TEST_URL", AnalyticalObjectKind.Hierarchy, AnalyticalObjectKind.Level)]
