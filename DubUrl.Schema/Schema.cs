@@ -65,9 +65,22 @@ public class Schema
         Views = OrderedImmutableDictionary<string, View>.From(
             views.Select(view => new KeyValuePair<string, View>(view.Identity.Key, view)));
 
+        ValidatePartitionIdentities();
         ValidateViewSources(views);
 
         _ = ViewDependencyPlanner.Order(Views.Values);
+    }
+
+    private void ValidatePartitionIdentities()
+    {
+        var allTables = Tables.Values.Concat(ExternalTables.Values).ToArray();
+        if (!allTables.Any(table => table.Partitioning is not null))
+            return;
+
+        var registry = new PartitionIdentityRegistry(allTables.Select(table => table.Identity)
+            .Concat(Views.Values.Select(view => view.Identity)).Concat(Indexes.Values.Select(index => index.Identity)));
+        foreach (var layout in allTables.Select(table => table.Partitioning).OfType<PartitionLayout>())
+            registry.Add(layout);
     }
 
     private void ValidateForeignKeys(Table[] tables)

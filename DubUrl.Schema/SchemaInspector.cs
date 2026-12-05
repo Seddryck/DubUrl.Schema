@@ -21,6 +21,8 @@ public sealed record SchemaInspectionResult(Schema? Schema, bool IsComplete, boo
     /// <value>Unsupported when the provider or server does not expose classifications.</value>
     public MetadataCoverage ColumnSensitivityClassificationCoverage { get; init; } = MetadataCoverage.Unsupported;
 
+    public MetadataCoverage PartitionCoverage { get; init; } = MetadataCoverage.Unsupported;
+
     public IReadOnlyList<MetadataView> ViewInventory { get; init; } = [];
     /// <summary>Explicit declarations recovered alongside the physical schema.</summary>
     /// <value>Table identities and their recorded logical hierarchy declarations.</value>
@@ -31,6 +33,9 @@ public sealed record SchemaInspectionResult(Schema? Schema, bool IsComplete, boo
 /// <summary>Maps provider-neutral metadata. No SQL is executed by this class.</summary>
 public sealed class SchemaInspector
 {
+    /// <summary>Gets whether inspection requires verified partition metadata.</summary>
+    /// <value>True to require partition coverage even when the reader has no partition capability.</value>
+    public bool RequirePartitionMetadata { get; init; }
     public async Task<SchemaInspectionResult> InspectAsync(ConnectionUrl connection, DiscoveryOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -90,9 +95,27 @@ public sealed class SchemaInspector
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (exception is DbException or InvalidOperationException or TimeoutException or NotSupportedException)
         { return Failure("SDI002", MetadataCoverage.Inaccessible, "Database metadata could not be accessed."); }
+        var partitions = reader is IPartitionMetadataReader partitionReader
+            ? await ReadPartitionsAsync(partitionReader, borrowed, readOptions, metadata, cancellationToken).ConfigureAwait(false)
+            : null;
         cancellationToken.ThrowIfCancellationRequested();
         return Map(metadata, options, cancellationToken, reader as IUniqueConstraintMetadataReader, structuredColumns,
-            reader as IHierarchyMetadataReader, reader as ITemporalColumnMetadataReader, tags, classifications);
+            reader as IHierarchyMetadataReader, reader as ITemporalColumnMetadataReader, tags, classifications, partitions);
+    }
+
+    private static async Task<PartitionMetadata> ReadPartitionsAsync(IPartitionMetadataReader reader, DbConnection connection,
+        DiscoveryOptions options, SchemaMetadata metadata, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await reader.ReadPartitionsAsync(connection, options, metadata, cancellationToken).ConfigureAwait(false)
+                ?? new(MetadataCoverage.Unrepresentable);
+        }
+        catch (NotSupportedException) { return new(MetadataCoverage.Unsupported); }
+        catch (Exception exception) when (exception is ArgumentException or FormatException)
+        { return new(MetadataCoverage.Unrepresentable); }
+        catch (Exception exception) when (exception is DbException or InvalidOperationException or TimeoutException)
+        { return new(MetadataCoverage.Inaccessible); }
     }
 
     private static DiscoveryOptions IncludeDefaultAnnotations(DiscoveryOptions options, ISchemaMetadataReader reader)
@@ -125,29 +148,36 @@ public sealed class SchemaInspector
         IHierarchyMetadataReader? hierarchyMetadata)
         => Map(metadata, options, cancellationToken, uniqueMetadata, structuredMetadata, hierarchyMetadata, null);
 
-    private static SchemaInspectionResult Map(SchemaMetadata metadata, DiscoveryOptions? options,
+    /// <summary>Maps supplied partition metadata together with the base catalog snapshot.</summary>
+    public SchemaInspectionResult MapWithPartitions(SchemaMetadata metadata, PartitionMetadata partitions,
+        DiscoveryOptions? options = null, CancellationToken cancellationToken = default)
+        => Map(metadata, options, cancellationToken, null, null, null, null,
+            partitions: partitions ?? throw new ArgumentNullException(nameof(partitions)));
+
+    private SchemaInspectionResult Map(SchemaMetadata metadata, DiscoveryOptions? options,
         CancellationToken cancellationToken, IUniqueConstraintMetadataReader? uniqueMetadata,
         IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredMetadata,
         IHierarchyMetadataReader? hierarchyMetadata, ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags = null,
-        SchemaSensitivityClassificationMetadata? classifications = null)
+        SchemaSensitivityClassificationMetadata? classifications = null, PartitionMetadata? partitions = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         cancellationToken.ThrowIfCancellationRequested();
-        try { return MapCore(metadata, options ?? new(), cancellationToken, uniqueMetadata, structuredMetadata, hierarchyMetadata, temporalMetadata, tags, classifications); }
+        try { return MapCore(metadata, options ?? new(), cancellationToken, uniqueMetadata, structuredMetadata, hierarchyMetadata, temporalMetadata, tags, classifications, partitions); }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
         { return Failure("SDI007", MetadataCoverage.Unrepresentable, "Metadata could not be mapped into a valid schema."); }
     }
 
-    private static SchemaInspectionResult MapCore(SchemaMetadata metadata, DiscoveryOptions options,
+    private SchemaInspectionResult MapCore(SchemaMetadata metadata, DiscoveryOptions options,
         CancellationToken cancellationToken, IUniqueConstraintMetadataReader? uniqueMetadata,
         IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredMetadata,
         IHierarchyMetadataReader? hierarchyMetadata, ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags,
-        SchemaSensitivityClassificationMetadata? classifications)
+        SchemaSensitivityClassificationMetadata? classifications, PartitionMetadata? partitions)
     {
         var diagnostics = new List<DiscoveryDiagnostic>();
         var coverage = GetRequestedCoverage(metadata, options, diagnostics);
         var selected = SelectTables(metadata, options, diagnostics);
         diagnostics.AddRange(metadata.Diagnostics.Where(item => coverage.ContainsKey(item.Feature) && (item.Object is null || selected.ContainsKey(item.Object))));
+        var partitionCoverage = ApplyPartitionInventory(selected, partitions, diagnostics);
         var tables = new List<Table>();
         var indexes = new List<Index>();
         var hierarchies = new Dictionary<DatabaseObjectName, Hierarchy>();
@@ -158,11 +188,18 @@ public sealed class SchemaInspector
             {
                 var unique = table.UniqueConstraints.OrderBy(key => key.Name, StringComparer.Ordinal)
                     .Select(key => (Key: key, Metadata: uniqueMetadata?.GetUniqueConstraintMetadata(table, key))).ToArray();
-                var mapped = MapTable(table, selected, diagnostics, unique, options, structuredMetadata, temporalMetadata, tags, classifications);
+                var layout = partitions?.Layouts.GetValueOrDefault(Name(table.Identity));
+                if (layout is not null && !ValidatePartitionKeys(table, layout, diagnostics))
+                {
+                    ApplyDiagnosticCoverage(coverage, diagnostics);
+                    return new(null, false, false, coverage, diagnostics.ToArray()) { PartitionCoverage = MetadataCoverage.Unrepresentable };
+                }
+
+                var mapped = MapTable(table, selected, diagnostics, unique, options, structuredMetadata, temporalMetadata, tags, classifications, layout);
                 if (mapped is null)
                 {
                     ApplyDiagnosticCoverage(coverage, diagnostics);
-                    return new(null, false, false, coverage, diagnostics.ToArray());
+                    return new(null, false, false, coverage, diagnostics.ToArray()) { PartitionCoverage = partitionCoverage };
                 }
                 tables.Add(mapped);
                 indexes.AddRange(MapIndexes(table, unique, diagnostics));
@@ -172,11 +209,61 @@ public sealed class SchemaInspector
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
             {
                 return new(null, false, false, coverage, diagnostics.Append(new DiscoveryDiagnostic("SDI007",
-                    SchemaFeature.Tables, MetadataCoverage.Unrepresentable, "Metadata could not be mapped without losing semantics.", table.Identity)).ToArray());
+                    SchemaFeature.Tables, MetadataCoverage.Unrepresentable, "Metadata could not be mapped without losing semantics.", table.Identity)).ToArray())
+                { PartitionCoverage = partitionCoverage };
             }
         }
         var views = MapViews(metadata, options, selected, diagnostics);
-        return CompleteResult(metadata, options, diagnostics, coverage, tables, indexes, views, hierarchies, tags, classifications);
+        return CompleteResult(metadata, options, diagnostics, coverage, tables, indexes, views, hierarchies, tags, classifications, partitionCoverage);
+    }
+
+    private static bool ValidatePartitionKeys(MetadataTable table, PartitionLayout layout, List<DiscoveryDiagnostic> diagnostics)
+    {
+        try
+        {
+            layout.ValidateTable(Name(table.Identity), table.Columns.Select(column => column.Name));
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            diagnostics.Add(new("SDI025", SchemaFeature.Tables, MetadataCoverage.Unrepresentable,
+                "The discovered partition layout does not match its parent table.", table.Identity));
+            return false;
+        }
+    }
+
+    private MetadataCoverage ApplyPartitionInventory(Dictionary<MetadataName, MetadataTable> selected,
+        PartitionMetadata? partitions, List<DiscoveryDiagnostic> diagnostics)
+    {
+        var coverage = partitions?.Coverage ?? MetadataCoverage.Unsupported;
+        if ((RequirePartitionMetadata || partitions is not null) && coverage is not (MetadataCoverage.Available or MetadataCoverage.Absent))
+            diagnostics.Add(new("SDI025", SchemaFeature.Tables, coverage, "Partition metadata is incomplete."));
+
+        if (partitions is null)
+            return coverage;
+
+        var byIdentity = selected.Keys.ToDictionary(Name);
+        foreach (var (parent, layout) in partitions.Layouts)
+        {
+            foreach (var child in layout.Partitions)
+            {
+                if (!byIdentity.TryGetValue(child.Identity, out var identity))
+                    continue;
+
+                if (byIdentity.ContainsKey(parent) && !partitions.Layouts.ContainsKey(child.Identity))
+                {
+                    selected.Remove(identity);
+                }
+                else
+                {
+                    coverage = MetadataCoverage.Unrepresentable;
+                    diagnostics.Add(new("SDI025", SchemaFeature.Tables, coverage,
+                        "The selected partition child cannot be represented without its full parent layout.", identity));
+                }
+            }
+        }
+
+        return coverage;
     }
 
     private static Dictionary<SchemaFeature, MetadataCoverage> GetRequestedCoverage(SchemaMetadata metadata,
@@ -193,7 +280,7 @@ public sealed class SchemaInspector
         List<DiscoveryDiagnostic> diagnostics, Dictionary<SchemaFeature, MetadataCoverage> coverage,
         List<Table> tables, List<Index> indexes, List<View> views, Dictionary<DatabaseObjectName, Hierarchy> hierarchies,
         SchemaTagMetadata? tags,
-        SchemaSensitivityClassificationMetadata? classifications)
+        SchemaSensitivityClassificationMetadata? classifications, MetadataCoverage partitionCoverage)
     {
         try
         {
@@ -206,6 +293,7 @@ public sealed class SchemaInspector
                 && IsOptionalCoverageComplete(columnTagCoverage) && IsOptionalCoverageComplete(classificationCoverage);
             return new(schema, complete, complete || options.AllowPartial, coverage, diagnostics)
             {
+                PartitionCoverage = partitionCoverage,
                 TableTagCoverage = tableTagCoverage,
                 ColumnTagCoverage = columnTagCoverage,
                 ColumnSensitivityClassificationCoverage = classificationCoverage,
@@ -216,7 +304,8 @@ public sealed class SchemaInspector
         catch (ArgumentException)
         {
             return new(null, false, false, coverage, diagnostics.Append(new DiscoveryDiagnostic("SDI007", SchemaFeature.Tables,
-            MetadataCoverage.Unrepresentable, "The discovered relationships do not form a valid schema.")).ToArray());
+            MetadataCoverage.Unrepresentable, "The discovered relationships do not form a valid schema.")).ToArray())
+            { PartitionCoverage = partitionCoverage };
         }
     }
 
@@ -252,7 +341,7 @@ public sealed class SchemaInspector
         List<DiscoveryDiagnostic> diagnostics, (MetadataKey Key, UniqueConstraintMetadata? Metadata)[] uniqueKeys,
         DiscoveryOptions options, IReadOnlyDictionary<StructuredColumnIdentity, StructuredColumnMetadata>? structuredMetadata,
         ITemporalColumnMetadataReader? temporalMetadata, SchemaTagMetadata? tags,
-        SchemaSensitivityClassificationMetadata? classifications)
+        SchemaSensitivityClassificationMetadata? classifications, PartitionLayout? layout)
     {
         if (table.Columns.Count == 0) throw new NotSupportedException();
         var inspectDefaults = options.Features.Contains(SchemaFeature.Defaults);
@@ -282,7 +371,7 @@ public sealed class SchemaInspector
             unique.Key.Columns.Select(name => byName[name]).ToArray(),
             unique.Key.Name, unique.Metadata?.NullPolicy ?? UniqueNullPolicy.Native)));
 
-        return new Table(Name(table.Identity), columns.ToArray(), constraints.ToArray(), table.Comment, null, table.Annotations)
+        return new Table(Name(table.Identity), columns.ToArray(), constraints.ToArray(), table.Comment, null, table.Annotations, null, layout)
         { Tags = tags?.Tables.GetValueOrDefault(table.Identity) ?? SchemaTags.Empty };
     }
 

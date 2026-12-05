@@ -14,6 +14,13 @@ public static class ConnectionUrlExtensions
         SchemaCreationOptions options = SchemaCreationOptions.None)
         => new SchemaScriptRenderer(connectionUrl.Dialect, options).PreflightHierarchies(schema);
 
+    /// <summary>Drops the modeled views and tables on one connection using ordered provider commands.</summary>
+    public static void DropSchema(this ConnectionUrl connectionUrl, Schema schema)
+    {
+        var plan = new SchemaScriptRenderer(connectionUrl.Dialect).PlanDrop(schema);
+        new SchemaScriptDeployer().DeploySchema(connectionUrl, plan);
+    }
+
     public static void DeploySchema(this ConnectionUrl connectionUrl, Schema schema, SchemaCreationOptions options = SchemaCreationOptions.None)
     {
         var plan = new SchemaScriptRenderer(connectionUrl.Dialect, options).Plan(schema);

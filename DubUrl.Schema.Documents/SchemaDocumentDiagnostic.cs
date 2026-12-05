@@ -38,4 +38,5 @@ public static class SchemaDocumentDiagnosticCodes
     public const string ViewDependencyCycle = "SDV022";
     public const string InvalidStructuredType = "SDV023";
     public const string InvalidHierarchy = "SDV024";
+    public const string InvalidPartitioning = "SDV025";
 }

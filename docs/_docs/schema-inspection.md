@@ -84,6 +84,12 @@ Providers can implement `IStructuredColumnMetadataReader` to return structured e
 
 Use least-privilege metadata visibility for inspection: SQL Server catalog visibility/VIEW DEFINITION as appropriate, PostgreSQL catalog and information_schema visibility for the selected objects, DuckDB local catalog access, or SQLite read permission. Fixture creation/deployment requires extra DDL permissions only in disposable QA databases.
 
+## Partition metadata
+
+`SchemaInspectionResult.PartitionCoverage` reports whether partition layouts were available, verified absent, or incomplete. Providers implementing `IPartitionMetadataReader` return explicit layouts keyed by the parent identity. The inspector attaches those layouts to the parent tables and folds their known physical children into the layout. A child selected without its parent is reported as unrepresentable.
+
+Use `new SchemaInspector { RequirePartitionMetadata = true }` when an inspection must establish partition coverage. This makes unsupported coverage count against completeness even for readers that lack the partition extension. For readers that implement the extension, reported coverage gaps affect completeness automatically. `AllowPartial` governs whether an incomplete result counts as successful.
+
 ## Offline export
 
 ```csharp

@@ -25,6 +25,9 @@ public class SchemaDocumentJsonSchemaTests
         [typeof(DatabaseObjectNameDocument)] = "databaseObjectName",
         [typeof(TableDocument)] = "table",
         [typeof(HierarchyDocument)] = "hierarchy",
+        [typeof(PartitionLayoutDocument)] = "partitionLayout",
+        [typeof(TablePartitionDocument)] = "tablePartition",
+        [typeof(PartitionSupportObjectDocument)] = "partitionSupportObject",
         [typeof(ColumnDocument)] = "column",
         [typeof(SensitivityClassificationDocument)] = "sensitivityClassification",
         [typeof(StructuredColumnTypeDocument)] = "structuredColumnType",
@@ -97,6 +100,33 @@ public class SchemaDocumentJsonSchemaTests
                 }
             }
         });
+    }
+
+    [TestCase("range", true)]
+    [TestCase("hash", false)]
+    public void PartitionBoundsMustMatchThePublishedStrategy(string strategy, bool valid)
+    {
+        var json = $$"""
+            {
+              "version": 1,
+              "tables": [{
+                "identity": {"name": "sales"},
+                "columns": [{"name": "id", "type": "int32"}],
+                "partitioning": {
+                  "strategy": "{{strategy}}",
+                  "keys": ["id"],
+                  "partitions": [{
+                    "identity": {"name": "p0", "schema": "archive"},
+                    "kind": "range",
+                    "lower": [{"type": "minimum"}],
+                    "upper": [{"type": "int32", "value": "100"}]
+                  }]
+                }
+              }]
+            }
+            """;
+
+        Assert.That(Evaluate(json).IsValid, Is.EqualTo(valid));
     }
 
     [TestCase("schema.json")]
