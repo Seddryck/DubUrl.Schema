@@ -81,9 +81,44 @@ public sealed partial class SchemaDocumentValidator : ISchemaDocumentValidator
             }
         }
 
+        ValidatePartitioning(document, diagnostics);
         ValidateIndexes(document.Indexes ?? [], tableLookup, diagnostics);
         ValidateViews(document.Views ?? [], tableLookup, diagnostics);
         return diagnostics;
+    }
+
+    private void ValidatePartitioning(SchemaDocument document, List<SchemaDocumentDiagnostic> diagnostics)
+    {
+        var tables = document.Tables ?? [];
+        if (!tables.Any(table => table?.Partitioning is not null))
+            return;
+
+        var identities = tables.Select(table => table?.Identity)
+            .Concat((document.Views ?? []).Select(view => view?.Identity))
+            .Concat((document.Indexes ?? []).Select(index => index?.Identity));
+        var registry = new PartitionIdentityRegistry(identities.Select(TryMapPartitionIdentity).OfType<DatabaseObjectName>());
+        for (var index = 0; index < tables.Count; index++)
+        {
+            if (tables[index] is not { Partitioning: { } partitioning } table)
+                continue;
+            try
+            {
+                var layout = PartitionDocumentMapping.Map(partitioning, ValueConverter);
+                if (TryMapPartitionIdentity(table.Identity) is { } identity)
+                    layout.ValidateTable(identity, (table.Columns ?? []).Select(column => column?.Name).OfType<string>());
+                registry.Add(layout);
+            }
+            catch (ArgumentException exception)
+            {
+                diagnostics.Add(Error(SchemaDocumentDiagnosticCodes.InvalidPartitioning, exception.Message, $"tables[{index}].partitioning"));
+            }
+        }
+    }
+
+    private static DatabaseObjectName? TryMapPartitionIdentity(DatabaseObjectNameDocument? identity)
+    {
+        try { return PartitionDocumentMapping.Name(identity); }
+        catch (ArgumentException) { return null; }
     }
 
     private void ValidateViews(

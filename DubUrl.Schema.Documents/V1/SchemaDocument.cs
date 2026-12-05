@@ -27,6 +27,7 @@ public sealed class TableDocument
     public List<ColumnDocument> Columns { get; set; } = [];
     public PrimaryKeyDocument? PrimaryKey { get; set; }
     public HierarchyDocument? Hierarchy { get; set; }
+    public PartitionLayoutDocument? Partitioning { get; set; }
     public List<UniqueConstraintDocument> UniqueConstraints { get; set; } = [];
     public List<CheckDocument> Checks { get; set; } = [];
     public List<ForeignKeyDocument> ForeignKeys { get; set; } = [];

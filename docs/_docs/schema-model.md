@@ -74,6 +74,30 @@ Generation syntax is necessarily dialect-specific:
 
 Expressions use the selected dialect's identifier, value, and function mappings. An unknown function or unsupported expression fails instead of emitting unverified SQL.
 
+## Table partitions
+
+Tables are unpartitioned by default. Call `WithPartitioning` on a table builder to declare the physical layout explicitly.
+
+```csharp
+var layout = new PartitionLayout(
+    PartitionStrategy.Range,
+    ["sale_date"],
+    [
+        new(new DatabaseObjectName("sales_2026", schema: "archive"),
+            new RangePartitionBounds(
+                new([new DateTime(2026, 1, 1)]),
+                new([new DateTime(2027, 1, 1)])))
+    ]);
+```
+
+The containing table supplies the parent identity. Declare child and support-object identities with their own qualifiers. The layout preserves key and child order. Range tuples carry typed endpoints with inclusion flags and optional minimum or maximum markers. List tuples carry explicit typed values. Hash partitions carry a modulus and zero-based remainder. Range and list layouts may include one default partition.
+
+Schema v1 JSON and YAML support the optional `partitioning` property. They use `range`, `list`, or `hash` for `strategy`, and `kind` on each child selects the applicable fields. Tuple values use the document's typed literal format. Range infinity markers use `{"type":"minimum"}` or `{"type":"maximum"}`. Documents that omit `partitioning` continue to describe unpartitioned tables.
+
+Support objects have an explicit role and ownership. `table-owned` gives one layout responsibility for creation and removal. `external` and `shared` refer to pre-existing dependencies that the plan can reference. The same read-only object can appear in several layouts when its role and ownership agree.
+
+Creation, replacement with `DropIfExists`, and drop-only operations require a provider that supports the exact declaration. Use `SchemaScriptRenderer.PlanDrop` to obtain ordered drop commands or `connection.DropSchema(schema)` to execute them. The provider determines native validity and support for the requested strategy and version.
+
 ## Indexes
 
 Indexes are schema-level objects that reference a table identity and an ordered set of columns. They can be unique, and each column can independently specify `Ascending`, `Descending`, or no explicit direction. Schema construction rejects missing tables and columns rather than producing invalid DDL.

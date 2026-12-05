@@ -26,5 +26,7 @@ public interface ITableBuilder
         => throw new NotSupportedException("This table builder does not support tags.");
     ITableBuilder WithHierarchy(Hierarchy hierarchy)
         => throw new NotSupportedException("This table builder does not support hierarchies.");
+    ITableBuilder WithPartitioning(PartitionLayout partitioning)
+        => throw new NotSupportedException("This table builder does not support partitioning.");
     Table Build();
 }
