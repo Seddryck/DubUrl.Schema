@@ -48,7 +48,7 @@ internal static class ColumnDefaultPlanning
             && column.Source.Constraints.Get<PrimaryKeyConstraint>() is null
             && table.PrimaryKey?.Columns.Any(key => key.Name == column.Name) is not true;
         string type;
-        try { type = CreateSchemaRenderer.ResolveColumnType(column, dialect, nativeTypes); }
+        try { type = CreateSchemaRenderer.ResolveColumnType(column, dialect, nativeTypes).SqlType; }
         catch (Exception exception) when (exception is KeyNotFoundException or ArgumentException or NotSupportedException)
         {
             throw new ColumnDefaultPlanningException(ColumnDefaultPlanningException.Unsupported,
