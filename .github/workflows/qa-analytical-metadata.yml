@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       duburl_version:
-        description: Published DubUrl and DubUrl.Adomd version. Defaults to the Schema Core baseline.
+        description: Published DubUrl Core version. ADOMD uses its independently pinned version.
         type: string
         default: ''
 
@@ -59,13 +59,16 @@ jobs:
           dotnet restore $project -p:TargetFramework=net10.0 "-p:DubUrlCoreVersion=$version" --source https://api.nuget.org/v3/index.json
           if ($LASTEXITCODE) { throw "Restore failed for DubUrl $version." }
           $assets = Get-Content 'DubUrl.Schema.Testing/obj/project.assets.json' -Raw | ConvertFrom-Json -AsHashtable
-          foreach ($package in @('DubUrl', 'DubUrl.Adomd')) {
-            if (!$assets.libraries.ContainsKey("$package/$version")) { throw "Restore did not select $package $version." }
+          $adomdVersion = $props.SelectSingleNode('//DubUrlAdomdVersion').InnerText
+          $expected = @{ 'DubUrl' = $version; 'DubUrl.Adomd' = $adomdVersion }
+          foreach ($package in $expected.Keys) {
+            $expectedVersion = $expected[$package]
+            if (!$assets.libraries.ContainsKey("$package/$expectedVersion")) { throw "Restore did not select $package $expectedVersion." }
           }
           dotnet build $project -c Release -f net10.0 --no-restore "-p:DubUrlCoreVersion=$version"
           if ($LASTEXITCODE) { throw 'Building the analytical consumer tests failed.' }
       - name: Provision SSAS and restore AdventureWorks
-        uses: Seddryck/DubUrl.Providers/.github/actions/setup-ssas-qa@20d5f745f3b89b6026557c3c794fcb67962a6497
+        uses: Seddryck/DubUrl.Adomd/.github/actions/setup-ssas-qa@507e6bf3b84c607fd1ad06c6f012b0e1c3b511b2
         with:
           mode: ${{ matrix.mode }}
       - name: Run the live analytical consumer test
