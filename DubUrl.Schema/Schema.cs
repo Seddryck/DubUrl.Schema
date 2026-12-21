@@ -9,6 +9,9 @@ public class Schema
 {
     public OrderedImmutableDictionary<string, Table> Tables { get; }
     public OrderedImmutableDictionary<string, Index> Indexes { get; }
+    /// <summary>Index definitions exposed through the common identity contract.</summary>
+    /// <value>The index definitions in schema order.</value>
+    public IEnumerable<IIndex> IndexDefinitions => Indexes.Values;
     public OrderedImmutableDictionary<string, View> Views { get; }
     /// <summary>Pre-existing reference tables. Validated but never created or dropped.</summary>
     /// <value>
@@ -56,6 +59,7 @@ public class Schema
         if (duplicatedIndexes.Length > 0)
             throw new ArgumentException($"Duplicate index names found: {string.Join(", ", duplicatedIndexes.Select(identity => identity.ToString()))}", nameof(indexes));
 
+        indexes = indexes.Select(index => index.ToTypedIndex()).ToArray();
         Indexes = OrderedImmutableDictionary<string, Index>.From(
             indexes.Select(t => new KeyValuePair<string, Index>(t.Identity.Key, t)));
 

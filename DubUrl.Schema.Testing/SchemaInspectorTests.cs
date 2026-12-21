@@ -323,6 +323,8 @@ public class SchemaInspectorTests
         var result = new SchemaInspector().Map(Metadata(metadata), new() { Features = Features });
         Assert.That(result.IsComplete, Is.True);
         var index = result.Schema!.Indexes.Values.Single();
+        Assert.That(index, Is.TypeOf<OrderedIndex>());
+        Assert.That(((OrderedIndex)index).UseProviderDefault, Is.True);
         Assert.That(index.Name, Is.EqualTo("real_index"));
         Assert.That(index.IsUnique, Is.True);
         Assert.That(index.Columns.Keys, Is.EqualTo(new[] { "first" }));

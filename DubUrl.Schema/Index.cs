@@ -5,9 +5,10 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using DubUrl.Schema.Constraints;
+using DubUrl.Querying.Dialects;
 
 namespace DubUrl.Schema;
-public class Index
+public class Index : IIndex
 {
     public string Name { get; }
     public string TableName { get; }
@@ -16,6 +17,25 @@ public class Index
     public OrderedImmutableDictionary<string, IndexColumn> Columns { get; }
     public bool IsUnique { get; }
     public DubUrl.Querying.Dialects.SchemaIndexStructure Structure { get; }
+
+    /// <summary>Converts a legacy index into its equivalent typed model.</summary>
+    public Index ToTypedIndex()
+    {
+        if (GetType() != typeof(Index))
+            return this;
+
+        return Structure switch
+        {
+            SchemaIndexStructure.Default or SchemaIndexStructure.Ordered =>
+                new OrderedIndex(Identity, TableIdentity, Columns.Values.ToArray(), IsUnique,
+                    useProviderDefault: Structure == SchemaIndexStructure.Default),
+            SchemaIndexStructure.Hash when Columns.Values.All(column => column.SortDirection is null) =>
+                new HashIndex(Identity, TableIdentity, Columns.Keys.ToArray(), IsUnique),
+            // Preserve legacy invalid input for the existing provider validation path.
+            SchemaIndexStructure.Hash => this,
+            _ => throw new ArgumentOutOfRangeException(nameof(Structure))
+        };
+    }
 
     public Index(string name, string tableName, IndexColumn[] columns)
         : this(new DatabaseObjectName(name), new DatabaseObjectName(tableName), columns, false)

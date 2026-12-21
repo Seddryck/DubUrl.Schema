@@ -200,7 +200,7 @@ public sealed class SchemaDocumentMapper : ISchemaDocumentMapper
     }
 
     private static Index MapIndex(IndexDocument document)
-        => new(
+        => new OrderedIndex(
             MapIdentity(document.Identity),
             MapIdentity(document.Table),
             document.Columns.Select(column => new IndexColumn(
@@ -211,7 +211,8 @@ public sealed class SchemaDocumentMapper : ISchemaDocumentMapper
                     "descending" => IndexSortDirection.Descending,
                     _ => null
                 })).ToArray(),
-            document.Unique);
+            document.Unique,
+            useProviderDefault: true);
 
     private View MapView(ViewDocument document)
         => new(
