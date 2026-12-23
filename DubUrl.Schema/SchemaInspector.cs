@@ -433,9 +433,10 @@ public sealed class SchemaInspector
                 diagnostics.Add(new("SDI010", SchemaFeature.Indexes, MetadataCoverage.Unrepresentable,
                     "A discovered index has ambiguous ownership or null semantics for a UNIQUE constraint.", table.Identity));
             }
-            yield return new Index(Name(index.Identity), Name(table.Identity), index.Columns.Select(column =>
+            yield return new OrderedIndex(Name(index.Identity), Name(table.Identity), index.Columns.Select(column =>
                 new IndexColumn(column.Name, column.Descending is null ? null :
-                    column.Descending.Value ? IndexSortDirection.Descending : IndexSortDirection.Ascending)).ToArray(), index.Unique);
+                    column.Descending.Value ? IndexSortDirection.Descending : IndexSortDirection.Ascending)).ToArray(), index.Unique,
+                useProviderDefault: true);
         }
     }
 

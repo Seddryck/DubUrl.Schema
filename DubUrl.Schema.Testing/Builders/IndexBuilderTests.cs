@@ -27,7 +27,7 @@ public class IndexBuilderTests
         Assert.Multiple(() =>
         {
             Assert.That(index, Is.Not.Null);
-            Assert.That(index, Is.TypeOf<Index>());
+            Assert.That(index, Is.TypeOf<OrderedIndex>());
         });
         Assert.Multiple(() =>
         {
@@ -58,5 +58,39 @@ public class IndexBuilderTests
             Assert.That(index.Columns["last_name"].SortDirection, Is.EqualTo(IndexSortDirection.Ascending));
             Assert.That(index.Columns["first_name"].SortDirection, Is.EqualTo(IndexSortDirection.Descending));
         });
+    }
+
+    [Test]
+    public void Build_Hash_ReturnsTypedHashIndex()
+    {
+        var index = new IndexBuilder().WithName("ix").OnTable("orders")
+            .WithColumns(columns => columns.Add(column => column.WithName("id")))
+            .WithStructure(DubUrl.Querying.Dialects.SchemaIndexStructure.Hash).Build();
+        Assert.That(index, Is.TypeOf<HashIndex>());
+        Assert.That(((HashIndex)index).Keys, Is.EqualTo(new[] { "id" }));
+    }
+
+    [Test]
+    public void BuildTypedIndexes_ExpressFamilySpecificChoices()
+    {
+        var builder = new IndexBuilder().WithName("ix").OnTable("orders")
+            .WithColumns(columns => columns.Add(column => column.WithName("id")));
+        var ordered = builder.BuildOrdered(useProviderDefault: false);
+        var hash = builder.BuildHash();
+        Assert.Multiple(() =>
+        {
+            Assert.That(ordered.UseProviderDefault, Is.False);
+            Assert.That(hash.Keys, Is.EqualTo(new[] { "id" }));
+        });
+    }
+
+    [Test]
+    public void BuildHash_RejectsSortDirectionWithoutBreakingLegacyBuilder()
+    {
+        var builder = new IndexBuilder().WithName("ix").OnTable("orders")
+            .WithColumns(columns => columns.Add(column => column.WithName("id").Descending()));
+        Assert.Throws<InvalidOperationException>(() => builder.BuildHash());
+        var legacy = builder.WithStructure(DubUrl.Querying.Dialects.SchemaIndexStructure.Hash).Build();
+        Assert.That(legacy.Columns["id"].SortDirection, Is.EqualTo(IndexSortDirection.Descending));
     }
 }

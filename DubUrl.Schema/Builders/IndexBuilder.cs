@@ -65,6 +65,6 @@ public class IndexBuilder : IIndexTableBuilder, IIndexColumnCollectionBuilder, I
         if (columns.GroupBy(c => c.Name).Count() != columns.Length)
             throw new InvalidOperationException("Column names must be unique.");
 
-        return new Index(Identity, TableIdentity, columns, IsUnique, Structure);
+        return new Index(Identity, TableIdentity, columns, IsUnique, Structure).ToTypedIndex();
     }
 }

@@ -4,6 +4,31 @@ Provider-neutral database schema models, fluent builders, SQL rendering, discove
 
 The user documentation is published as part of the [single DubUrl website](https://seddryck.github.io/DubUrl/docs/schemas/).
 
+## Ordered and hash indexes
+
+`OrderedIndex` and `HashIndex` implement the common `IIndex` identity contract.
+Use ordered columns for indexes that support direction, and equality keys for hash indexes.
+
+```csharp
+var ordered = new OrderedIndex("ix_orders_date", "orders",
+    [new IndexColumn("created_at", IndexSortDirection.Descending)]);
+var hash = new HashIndex("ix_orders_id", "orders", ["id"]);
+```
+
+Existing `Index` constructors and fluent builders are supported. Schema construction
+and fluent builders adapt legacy definitions to the corresponding type. Existing
+callers can also use `ToTypedIndex()` to migrate a definition before schema construction.
+Fluent callers can finish their index builder with `BuildOrdered()` or `BuildHash()`
+to obtain the concrete type.
+Use `OrderedIndex(..., useProviderDefault: false)` to request an explicit ordered
+method, equivalent to `SchemaIndexStructure.Ordered`. The default retains the
+provider's historical index method. Hash keys have no direction, and provider
+validation determines whether a target supports hash indexes and uniqueness.
+
+V1 documents still represent provider-default indexes. Inspection maps index
+metadata lacking an explicit access method to the provider-default ordered
+representation, so the existing discovery behavior is preserved.
+
 ## Table and column tags
 
 Use `WithTags` on table and column builders or set the `Tags` property on the schema model. In v1 JSON and YAML, use the optional `tags` map. For example, `tags: { pii: "true" }` assigns a string value. Tag keys are case-sensitive, and tags and annotations can use the same key independently.

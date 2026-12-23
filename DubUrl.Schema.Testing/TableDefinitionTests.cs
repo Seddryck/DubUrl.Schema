@@ -89,4 +89,40 @@ public class TableDefinitionTests
             .Add(column => column.WithName("id"))).WithStructure(SchemaIndexStructure.Ordered).Build();
         Assert.That(index.Structure, Is.EqualTo(SchemaIndexStructure.Ordered));
     }
+
+    [Test]
+    public void LegacyDefaultIndex_MigratesWithoutChangingPortableSql()
+    {
+        var table = new Table("items", [new Column("id", DbType.Int32)]);
+        var legacy = new Index("ix", "items", [new("id", IndexSortDirection.Descending)], true);
+        var schema = new Schema([table], [legacy]);
+        var typed = new OrderedIndex("ix", "items", [new("id", IndexSortDirection.Descending)], true);
+        var renderer = new SchemaScriptRenderer(Dialect(false));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(schema.Indexes.Values.Single(), Is.TypeOf<OrderedIndex>());
+            Assert.That(schema.IndexDefinitions.Single(), Is.SameAs(schema.Indexes.Values.Single()));
+            Assert.That(schema.Indexes.Values.Single().Structure, Is.EqualTo(SchemaIndexStructure.Default));
+            Assert.That(renderer.Render(schema), Is.EqualTo(renderer.Render(new([table], [typed]))));
+        });
+    }
+
+    [Test]
+    public void LegacyHashIndex_MigratesWithoutChangingSingleStoreSql()
+    {
+        var table = new Table("items", [new Column("id", DbType.Int32)]);
+        var legacy = new Index(new("ix"), table.Identity, [new("id")], false, SchemaIndexStructure.Hash);
+        var typed = new HashIndex(new DatabaseObjectName("ix"), table.Identity, ["id"]);
+        var schema = new Schema([table], [legacy]);
+        var renderer = new SchemaScriptRenderer(Dialect());
+        var sql = renderer.Render(schema);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(schema.Indexes.Values.Single(), Is.TypeOf<HashIndex>());
+            Assert.That(sql, Is.EqualTo(renderer.Render(new([table], [typed]))));
+            Assert.That(sql, Does.Contain("USING HASH"));
+        });
+    }
 }

@@ -128,6 +128,8 @@ public class SchemaDocumentMapperTests
             Assert.That(orders.Constraints.OfType<SchemaForeignKeyConstraint>().Single().Name, Is.EqualTo("fk_orders_customer"));
 
             Assert.That(schema.Indexes.Values.Select(item => item.Name), Is.EqualTo(new[] { "ux_orders_amount" }));
+            Assert.That(index, Is.TypeOf<OrderedIndex>());
+            Assert.That(((OrderedIndex)index).UseProviderDefault, Is.True);
             Assert.That(index.IsUnique, Is.True);
             Assert.That(index.Columns.Keys, Is.EqualTo(new[] { "tenant_id", "amount" }));
             Assert.That(index.Columns["tenant_id"].SortDirection, Is.EqualTo(IndexSortDirection.Ascending));
