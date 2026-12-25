@@ -1,4 +1,5 @@
 using DubUrl.Schema.Constraints;
+using Q = DubUrl.QueryModel;
 
 namespace DubUrl.Schema;
 
@@ -23,6 +24,20 @@ public sealed class ViewQuery
 {
     public DatabaseObjectName Source { get; }
     public IReadOnlyList<ViewProjection> Projections { get; }
+
+    public Q.SelectQuery ToSelectQuery() => new(
+        new(new(Source.Name, Source.Schema, Source.Database, Source.Catalog)),
+        Projections.Select(projection => projection.ToProjection()));
+
+    public static ViewQuery FromSelectQuery(Q.SelectQuery query)
+    {
+        if (query.Filter is not null || query.Source.Alias is not null)
+            throw new NotSupportedException("Schema views cannot represent filters or source aliases.");
+        var name = query.Source.Identity;
+        return new ViewQuery(new(name.Name, name.Schema, name.Database, name.Catalog),
+            query.Projections.Select(projection => new ViewProjection(
+                QueryModelAdapter.FromExpression(projection.Expression), projection.Alias)).ToArray());
+    }
 
     public ViewQuery(DatabaseObjectName source, params ViewProjection[] projections)
     {
@@ -54,6 +69,8 @@ public sealed class ViewProjection
 {
     public Expression Expression { get; }
     public string? Alias { get; }
+
+    public Q.Projection ToProjection() => new(Expression.ToExpression(), Alias);
 
     public ViewProjection(Expression expression, string? alias = null)
     {
