@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-dotnet
         if: matrix.framework == 'net10.0' || (github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model')
-      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@7324197b8032f47a2673e8ac7f82f61eff5afcd5
+      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@26dd89e84dd714dfc1f8ba19cb7780af9c3ce75f
         if: github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model'
         with:
           version: 0.95.0
@@ -165,9 +165,9 @@ jobs:
 
   database:
     needs: version
-    uses: Seddryck/DubUrl.Providers/.github/workflows/schema-qa.yml@63df9bea3d6dc05c60758a6b7c3575f7b80edce0
+    uses: Seddryck/DubUrl.Providers/.github/workflows/schema-qa.yml@3d58b43e0b79241ea7b2c682453b9aeee27f45f0
     with:
-      providers-ref: 63df9bea3d6dc05c60758a6b7c3575f7b80edce0
+      providers-ref: 3d58b43e0b79241ea7b2c682453b9aeee27f45f0
       schema-commit: ${{ github.sha }}
       duburl-version: ${{ needs.version.outputs.duburl-core }}
 
@@ -217,7 +217,7 @@ jobs:
           pattern: library-build-*
           path: .
           merge-multiple: true
-      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@7324197b8032f47a2673e8ac7f82f61eff5afcd5
+      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@26dd89e84dd714dfc1f8ba19cb7780af9c3ce75f
         if: github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model'
         with:
           version: 0.95.0
