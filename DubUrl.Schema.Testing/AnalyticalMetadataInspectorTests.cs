@@ -39,7 +39,7 @@ public class AnalyticalMetadataInspectorTests
         var expected = new AnalyticalMetadata([], [], new Dictionary<AnalyticalFeature, AnalyticalCoverage>(), []);
         var reader = new Mock<IAnalyticalMetadataReader>();
         reader.Setup(value => value.ReadAsync(connection.Object, default)).ReturnsAsync(expected);
-        var source = new Mock<ConnectionUrl>(SourceUrl, Registry(reader.Object));
+        var source = new Mock<ConnectionUrl>(SourceUrl, Registry(reader.Object)) { CallBase = true };
         source.Setup(value => value.OpenAsync(default(CancellationToken)))
             .ReturnsAsync(connection.Object);
 
@@ -53,7 +53,7 @@ public class AnalyticalMetadataInspectorTests
     [Test]
     public async Task MissingCapabilityReturnsUnsupportedWithoutOpeningTheConnection()
     {
-        var source = new Mock<ConnectionUrl>(SourceUrl, Mock.Of<ISchemeRegistry>());
+        var source = new Mock<ConnectionUrl>(SourceUrl, Mock.Of<ISchemeRegistry>()) { CallBase = true };
 
         var result = await new AnalyticalMetadataInspector().InspectAsync(source.Object);
 
@@ -67,7 +67,7 @@ public class AnalyticalMetadataInspectorTests
         var failure = new ApplicationException("Driver details");
         var reader = new Mock<IAnalyticalMetadataReader>();
         reader.Setup(value => value.IsAccessFailure(failure)).Returns(true);
-        var source = new Mock<ConnectionUrl>(SourceUrl, Registry(reader.Object));
+        var source = new Mock<ConnectionUrl>(SourceUrl, Registry(reader.Object)) { CallBase = true };
         source.Setup(value => value.OpenAsync(default(CancellationToken))).ThrowsAsync(failure);
 
         var result = await new AnalyticalMetadataInspector().InspectAsync(source.Object);
@@ -84,7 +84,7 @@ public class AnalyticalMetadataInspectorTests
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        var source = new Mock<ConnectionUrl>(SourceUrl, Mock.Of<ISchemeRegistry>());
+        var source = new Mock<ConnectionUrl>(SourceUrl, Mock.Of<ISchemeRegistry>()) { CallBase = true };
 
         Assert.That(async () => await new AnalyticalMetadataInspector().InspectAsync(source.Object, cancellation.Token),
             Throws.TypeOf<OperationCanceledException>());
