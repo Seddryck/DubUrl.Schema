@@ -29,7 +29,7 @@
         <Version Condition="'$(Version)' == ''">0.0.0</Version>
         <DubUrlVersion Condition="'$(DubUrlVersion)' == ''">0.67.0</DubUrlVersion>
         <!-- Core exposes the discovery contract. Provider packages supply the test fixtures. -->
-        <DubUrlCoreVersion Condition="'$(DubUrlCoreVersion)' == ''">0.89.2</DubUrlCoreVersion>
+        <DubUrlCoreVersion Condition="'$(DubUrlCoreVersion)' == ''">0.95.0</DubUrlCoreVersion>
         <DubUrlAdomdVersion Condition="'$(DubUrlAdomdVersion)' == ''">0.90.0</DubUrlAdomdVersion>
         <RepositoryUrl>https://github.com/Seddryck/DubUrl.Schema</RepositoryUrl>
 		<Authors>Cédric L. Charlier</Authors>
