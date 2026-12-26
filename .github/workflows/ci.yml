@@ -77,11 +77,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-dotnet
+        if: matrix.framework == 'net10.0' || (github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model')
+      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@5bddcc8dfa572e326dd3ca4a842d4b7d4df221c1
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model'
+        with:
+          version: 0.95.0
+      - uses: ./.github/actions/setup-dotnet
         if: matrix.framework != 'net10.0'
         with:
           sdk-version: ${{ matrix.sdk }}
-      - uses: ./.github/actions/setup-dotnet
-        if: matrix.framework == 'net10.0'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -161,9 +165,9 @@ jobs:
 
   database:
     needs: version
-    uses: Seddryck/DubUrl.Providers/.github/workflows/schema-qa.yml@1f07066a4584cc75a93ea8f3a8cb8868ea8948a6
+    uses: Seddryck/DubUrl.Providers/.github/workflows/schema-qa.yml@77ecd6c43c6539529b7ac7df6d876b01aab070f5
     with:
-      providers-ref: 1f07066a4584cc75a93ea8f3a8cb8868ea8948a6
+      providers-ref: 77ecd6c43c6539529b7ac7df6d876b01aab070f5
       schema-commit: ${{ github.sha }}
       duburl-version: ${{ needs.version.outputs.duburl-core }}
 
@@ -213,6 +217,10 @@ jobs:
           pattern: library-build-*
           path: .
           merge-multiple: true
+      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@5bddcc8dfa572e326dd3ca4a842d4b7d4df221c1
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model'
+        with:
+          version: 0.95.0
       - name: Verify tested build artifacts
         run: python build/library_artifacts.py verify --version '${{ needs.version.outputs.semver }}' --commit '${{ github.sha }}'
       - name: Restore packaging metadata and pack tested binaries
