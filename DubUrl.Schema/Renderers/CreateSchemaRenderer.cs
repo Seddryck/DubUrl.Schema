@@ -292,21 +292,14 @@ public class CreateSchemaRenderer : RendererEngine
         if (value is not MembershipCheckConstraint constraint)
             throw new ArgumentException("The membership formatter requires a membership check constraint.", nameof(value));
 
-        var expression = constraint.Expression switch
-        {
-            ColumnIdentityExpression column => dialect.SchemaSqlRenderer.RenderIdentifier(dialect, column.Name),
-            FunctionColumnIdentityExpression function =>
-                $"{SqlExpressionRenderer.ResolveFunction(function.Function, dialect.SqlFunctionMapper)}({dialect.SchemaSqlRenderer.RenderIdentifier(dialect, function.Name)})",
-            _ => throw new ArgumentException(
-                $"Expression type '{constraint.Expression.GetType().Name}' is not supported for membership checks.",
-                nameof(value))
-        };
-        var values = constraint.Values
+        var expression = SqlExpressionRenderer.Render(constraint.Expression, dialect);
+        var condition = constraint.Condition;
+        var values = condition.Values.Select(literal => literal.Value)
             .Where(item => item is not null)
             .Select(item => dialect.Renderer.Render(item, "value"))
             .ToArray();
-        var matchNull = constraint.NullBehavior == NullMembershipBehavior.MatchNull
-                        && constraint.Values.Any(item => item is null);
+        var matchNull = condition.NullBehavior == QueryModel.NullMembership.MatchNull
+                        && condition.Values.Any(item => item.Value is null);
 
         if (values.Length == 0)
             return $"{expression} IS NULL";
@@ -320,19 +313,12 @@ public class CreateSchemaRenderer : RendererEngine
         if (value is not RegexCheckConstraint constraint)
             throw new ArgumentException("The regex formatter requires a regex check constraint.", nameof(value));
 
-        var expression = constraint.Expression switch
-        {
-            ColumnIdentityExpression column => dialect.Renderer.Render(column.Name, "identity"),
-            FunctionColumnIdentityExpression function =>
-                $"{SqlExpressionRenderer.ResolveFunction(function.Function, dialect.SqlFunctionMapper)}({dialect.Renderer.Render(function.Name, "identity")})",
-            _ => throw new ArgumentException(
-                $"Expression type '{constraint.Expression.GetType().Name}' is not supported for regex checks.",
-                nameof(value))
-        };
-        var pattern = dialect.Renderer.Render(constraint.Pattern, "value");
+        var expression = SqlExpressionRenderer.Render(constraint.Expression, dialect);
+        var condition = constraint.Condition;
+        var pattern = dialect.Renderer.Render(condition.Pattern, "value");
         var predicate = dialect.SchemaSqlRenderer.RenderRegex(dialect, expression, pattern);
 
-        return constraint.NullBehavior == RegexNullBehavior.RejectNull
+        return condition.NullBehavior == QueryModel.RegexNulls.RejectNull
             ? $"({expression} IS NOT NULL AND {predicate})"
             : predicate;
     }

@@ -12,5 +12,7 @@ public sealed class PredicateCheckConstraint : Constraint
 
     /// <summary>Gets the expression evaluated against the checked row.</summary>
     /// <value>The typed check predicate.</value>
+    // Retain original syntax for exact DDL and document round trips, including large numeric literals.
     public SqlExpression Predicate { get; }
+    public QueryModel.Predicate Condition => Predicate.ToPredicate();
 }

@@ -465,8 +465,7 @@ public sealed class SchemaInspector
             if (options.Tables.Count > 0) continue; // Table filters select tables, not views.
             if (view.Source is not null && (selected.ContainsKey(view.Source) || metadata.Views.Any(candidate => candidate.Identity == view.Source)) && view.Projections is not null)
             {
-                views.Add(new View(Name(view.Identity), new ViewQuery(Name(view.Source),
-                    view.Projections.Select(expression => new ViewProjection(Expression(expression.Expression), expression.Alias)).ToArray())));
+                views.Add(new View(Name(view.Identity), ViewQuery.FromSelectQuery(view.ToSelectQuery())));
             }
             else
             {
@@ -590,13 +589,8 @@ public sealed class SchemaInspector
                     generation: generation, defaultExpression: expression) { Annotations = column.Annotations, Tags = tags, SensitivityClassification = classification };
     }
 
-    private static Expression Expression(MetadataExpression expression) => expression.Kind switch
-    {
-        "column" => new ColumnIdentityExpression(expression.Name!),
-        "value" => new ValueExpression(expression.Value!),
-        "function" => new FunctionExpression(expression.Name!, (expression.Arguments ?? []).Select(Expression).ToArray()),
-        _ => throw new NotSupportedException("Unsupported metadata expression.")
-    };
+    private static Expression Expression(MetadataExpression expression)
+        => Constraints.QueryModelAdapter.FromExpression(expression.ToExpression());
     private static DatabaseObjectName Name(MetadataName name) => new(name.Name, name.Schema, name.Database, name.Catalog);
     private static bool MatchesScope(DiscoveryOptions options, MetadataName name) =>
         (options.Schemas.Count == 0 || options.Schemas.Contains(name.Schema, StringComparer.Ordinal))

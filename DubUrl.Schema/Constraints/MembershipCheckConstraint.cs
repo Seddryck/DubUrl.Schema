@@ -12,6 +12,11 @@ public sealed class MembershipCheckConstraint : Constraint
     public IReadOnlyList<object?> Values { get; }
     public NullMembershipBehavior NullBehavior { get; }
 
+    public QueryModel.Membership Condition => new(Expression.ToExpression(), Values.Select(QueryModel.Literal.From),
+        NullBehavior == NullMembershipBehavior.MatchNull
+            ? QueryModel.NullMembership.MatchNull
+            : QueryModel.NullMembership.SqlThreeValuedLogic);
+
     public MembershipCheckConstraint(
         Expression expression,
         IEnumerable<object?> values,
@@ -20,7 +25,9 @@ public sealed class MembershipCheckConstraint : Constraint
         : base(name)
     {
         Expression = expression ?? throw new ArgumentNullException(nameof(expression));
-        Values = values?.ToArray() ?? throw new ArgumentNullException(nameof(values));
+        if (!Enum.IsDefined(nullBehavior))
+            throw new ArgumentOutOfRangeException(nameof(nullBehavior));
+        Values = Array.AsReadOnly(values?.ToArray() ?? throw new ArgumentNullException(nameof(values)));
         if (Values.Count == 0)
             throw new ArgumentException("A membership check requires at least one value.", nameof(values));
         if (Values.Any(value => value is null) && nullBehavior == NullMembershipBehavior.SqlThreeValuedLogic)

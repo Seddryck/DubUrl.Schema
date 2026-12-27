@@ -46,7 +46,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-dotnet
-      - name: Build against the published DubUrl packages
+      - uses: Seddryck/DubUrl/.github/actions/prepare-core-candidate@26dd89e84dd714dfc1f8ba19cb7780af9c3ce75f
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/shared-query-model'
+        with:
+          version: 0.95.0
+      - name: Build against the requested DubUrl packages
         env:
           REQUESTED_DUBURL_VERSION: ${{ inputs.duburl_version }}
         run: |

@@ -1,4 +1,5 @@
-﻿using System;
+using DubUrl.Discovery;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11,7 +12,15 @@ public class CheckConstraint : Constraint
     public string Operator { get; }
     public Expression Right { get; }
 
+    public QueryModel.Comparison Condition => new(Left.ToExpression(),
+        MetadataQueryModel.ComparisonOperator(Operator), Right.ToExpression());
+
     public CheckConstraint(Expression left, string op, Expression right, string? name = null)
         : base(name)
-        => (Left, Operator, Right) = (left, op, right);
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        _ = MetadataQueryModel.ComparisonOperator(op);
+        (Left, Operator, Right) = (left, op, right);
+    }
 }
